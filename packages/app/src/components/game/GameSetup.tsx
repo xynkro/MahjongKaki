@@ -18,12 +18,11 @@ export interface MatchConfig {
 
 interface GameSetupProps {
   onStart: (config: MatchConfig) => void;
-  onOnline: () => void;
   /** A hand is waiting: offer to go back to it. */
   onResume?: () => void;
 }
 
-export function GameSetup({ onStart, onOnline, onResume }: GameSetupProps) {
+export function GameSetup({ onStart, onResume }: GameSetupProps) {
   const { money, coach } = useDisplay();
   const [difficulty, setDifficulty] = useState<AiProfile['difficulty']>('easy');
   const [speed, setSpeed] = useState<SpeedSetting>('normal');
@@ -149,18 +148,6 @@ export function GameSetup({ onStart, onOnline, onResume }: GameSetupProps) {
           </div>
         </div>
       )}
-
-      <button
-        type="button"
-        onClick={() => { haptics.select(); onOnline(); }}
-        className="card w-full p-4 flex items-center justify-between gap-3 text-left active:scale-[0.99]"
-      >
-        <span>
-          <span className="block text-base font-semibold text-ink">Play with friends</span>
-          <span className="block text-sm text-mute mt-0.5">A private room for up to four, scored in points. AI fills empty seats.</span>
-        </span>
-        <span aria-hidden className="text-accent text-lg">→</span>
-      </button>
     </div>
   );
 }

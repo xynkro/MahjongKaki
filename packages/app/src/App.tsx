@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, lazy, Suspense, type ReactNode } from 'react';
 import { Calculator } from './components/Calculator';
 import { PlayTab } from './components/game/PlayTab';
 import { LearnTab } from './learn/LearnTab';
@@ -6,19 +6,24 @@ import { LevelPick } from './learn/LevelPick';
 import { LegalSheet, FirstRunDisclaimer, useFirstRunDisclaimer } from './components/LegalSheet';
 import { SettingsSheet } from './components/SettingsSheet';
 import { useProgress } from './lib/progress';
+import { peekLinkedRoom, savedRoom } from './lib/room-link';
 
-// Three jobs, three tabs (docs/REDESIGN.md): Learn the game, Play it, explain a Hand.
-type Tab = 'learn' | 'play' | 'hand';
+// Lazy so Firebase only loads for people who play online; solo stays offline and light.
+const OnlinePlay = lazy(() => import('./components/online/OnlinePlay').then(m => ({ default: m.OnlinePlay })));
+
+// One job a tab: Play the AI, play friends online, Learn the game, explain a Hand.
+type Tab = 'play' | 'friends' | 'learn' | 'hand';
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
-  { id: 'learn', label: 'Learn', icon: <IconLearn /> },
   { id: 'play', label: 'Play', icon: <IconPlay /> },
+  { id: 'friends', label: 'Multiplayer', icon: <IconFriends /> },
+  { id: 'learn', label: 'Learn', icon: <IconLearn /> },
   { id: 'hand', label: 'Hand', icon: <IconHand /> },
 ];
 
 export function App() {
   const { level } = useProgress();
-  const [tab, setTab] = useState<Tab>(level === 'player' ? 'play' : 'learn');
+  const [tab, setTab] = useState<Tab>(() => (peekLinkedRoom() || savedRoom() ? 'friends' : level === 'player' ? 'play' : 'learn'));
   const [legalOpen, setLegalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const disclaimer = useFirstRunDisclaimer();
@@ -60,9 +65,14 @@ export function App() {
       </header>
 
       <main className="flex-1 overflow-y-auto overflow-x-hidden">
-        <div key={tab} className={`anim-tab ${tab === 'play' ? 'h-full' : 'p-4'}`}>
-          {tab === 'learn' && <LearnTab />}
+        <div key={tab} className={`anim-tab ${tab === 'play' || tab === 'friends' ? 'h-full' : 'p-4'}`}>
           {tab === 'play' && <PlayTab />}
+          {tab === 'friends' && (
+            <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-500 text-sm">Loading…</div>}>
+              <OnlinePlay />
+            </Suspense>
+          )}
+          {tab === 'learn' && <LearnTab />}
           {tab === 'hand' && <HandTab />}
         </div>
       </main>
@@ -90,7 +100,7 @@ export function App() {
       {disclaimer.show ? (
         <FirstRunDisclaimer onAccept={disclaimer.accept} />
       ) : askLevel ? (
-        <LevelPick onPicked={l => setTab(l === 'player' ? 'play' : 'learn')} />
+        <LevelPick onPicked={l => setTab(t => (t === 'friends' ? t : l === 'player' ? 'play' : 'learn'))} />
       ) : null}
     </div>
   );
@@ -121,6 +131,9 @@ function IconLearn() {
 }
 function IconPlay() {
   return <SVG><rect x="3.5" y="5" width="7" height="10" rx="1.6" /><rect x="13.5" y="9" width="7" height="10" rx="1.6" /></SVG>;
+}
+function IconFriends() {
+  return <SVG><circle cx="9" cy="8.5" r="3.5" /><path d="M2.5 19.5c.5-3.6 3-5.5 6.5-5.5s6 1.9 6.5 5.5" /><path d="M15.5 5.3a3.5 3.5 0 0 1 0 6.4M18 14.6c2 .8 3.2 2.5 3.5 4.9" /></SVG>;
 }
 function IconHand() {
   return <SVG><rect x="4" y="8" width="4.4" height="7" rx="1" /><rect x="9.8" y="8" width="4.4" height="7" rx="1" /><rect x="15.6" y="8" width="4.4" height="7" rx="1" /><path d="M6 18.5h12" /></SVG>;

@@ -8,17 +8,6 @@ import '@fontsource-variable/nunito/wght.css';
 import { applyTheme } from './lib/theme';
 import './styles/index.css';
 
-// iPhone home-screen apps report a viewport shorter than the screen (WebKit bug
-// 316008), leaving a dead band under the tab bar. Size the app from the screen.
-if ((navigator as Navigator & { standalone?: boolean }).standalone && /iPhone/.test(navigator.userAgent)) {
-  const setAppHeight = () => {
-    const landscape = matchMedia('(orientation: landscape)').matches;
-    document.documentElement.style.setProperty('--app-h', `${landscape ? screen.width : screen.height}px`);
-  };
-  setAppHeight();
-  addEventListener('resize', setAppHeight);
-}
-
 applyTheme();
 
 createRoot(document.getElementById('root')!).render(

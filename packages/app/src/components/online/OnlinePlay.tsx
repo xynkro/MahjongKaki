@@ -6,7 +6,7 @@ import { RoundResult } from '../game/RoundResult';
 import { Scoreboard, points } from '../game/Scoreboard';
 import { haptics } from '../../lib/haptics';
 import { getRules } from '../../lib/settings';
-import { roomLink, savedRoom, saveRoom } from '../../lib/room-link';
+import { consumeLinkedRoom, peekLinkedRoom, roomLink, savedRoom, saveRoom } from '../../lib/room-link';
 import { createRoom, finishMatch, friendlyError, joinRoom, leaveRoom, readyUp, startRoom } from '../../lib/online-client';
 import { useSeat } from './useSeat';
 
@@ -20,7 +20,8 @@ function keepNick(nick: string) {
   try { localStorage.setItem(NAME_KEY, nick); } catch { /* re-typed next time */ }
 }
 
-export function OnlinePlay({ initialCode, onExit }: { initialCode: string | null; onExit: () => void }) {
+export function OnlinePlay() {
+  const [initialCode] = useState(peekLinkedRoom); // opened from a friend's invite link
   const [seated, setSeated] = useState<{ code: string; seat: number } | null>(null);
   const [name, setName] = useState(savedName);
   const [code, setCode] = useState(initialCode ?? '');
@@ -33,6 +34,7 @@ export function OnlinePlay({ initialCode, onExit }: { initialCode: string | null
     try {
       const s = await attempt();
       saveRoom(s.code);
+      consumeLinkedRoom(); // kept until now, so the code survives a look at another tab
       setSeated(s);
     } catch (e) {
       setError(friendlyError(e));
@@ -53,10 +55,11 @@ export function OnlinePlay({ initialCode, onExit }: { initialCode: string | null
     if (saved && nick && (!initialCode || initialCode === saved)) {
       setBusy(true);
       joinRoom(saved, nick)
-        .then(setSeated)
-        .catch(() => {
-          saveRoom(null);
-          if (!initialCode) onExit(); // that room has gone: back to Play, not a join form nobody asked for
+        .then(s => { consumeLinkedRoom(); setSeated(s); })
+        .catch(e => {
+          // Forget the room only if it has gone. On a bad connection, leave the code in so Join tries again.
+          if (['functions/not-found', 'functions/failed-precondition'].includes((e as { code?: string }).code ?? '')) saveRoom(null);
+          else { setCode(saved); setError(friendlyError(e)); }
         })
         .finally(() => setBusy(false));
     }
@@ -67,16 +70,16 @@ export function OnlinePlay({ initialCode, onExit }: { initialCode: string | null
   }
 
   if (seated) {
-    return <Room code={seated.code} seat={seated.seat} onLeft={() => { saveRoom(null); setSeated(null); setCode(''); onExit(); }} />;
+    return <Room code={seated.code} seat={seated.seat} onLeft={() => { saveRoom(null); setSeated(null); setCode(''); }} />;
   }
 
   const canName = name.trim().length > 0;
   return (
     <div className="px-4 pt-4 pb-4 space-y-4">
       <div>
-        <button type="button" onClick={onExit} className="-ml-2 min-h-[44px] px-2 text-sm text-slate-400 active:text-slate-200">← Back</button>
         <h2 className="page-title">Play with friends</h2>
         <div className="page-title-rule" />
+        <p className="mt-2 text-mute">A private room for up to four, scored in points. AI fills empty seats.</p>
       </div>
 
       <section className="card p-4 space-y-2">
@@ -256,7 +259,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
           <h2 className={`text-2xl font-bold mb-1 ${leader === seat ? 'text-emerald-400' : 'text-slate-200'}`}>
             {leader === seat ? 'You came out ahead!' : `${names[leader]} came out ahead`}
           </h2>
-          <p className="text-slate-400 text-xs">{view.progress.handNo - 1} hands played</p>
+          <p className="text-slate-400 text-xs">{view.progress.handNo - 1} {view.progress.handNo === 2 ? 'hand' : 'hands'} played</p>
         </section>
         <Scoreboard match={{ ...view.progress, humanSeat: seat }} amount={points} names={names} />
         <button type="button" onClick={onLeft} className="w-full min-h-[48px] btn-primary text-base font-semibold rounded-xl">Done</button>

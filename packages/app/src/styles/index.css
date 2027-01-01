@@ -34,6 +34,12 @@
   html {
     -webkit-tap-highlight-color: transparent;
   }
+  /* iPhone home-screen apps start a status bar short of the screen and draw nothing below that line
+     until the page itself is screen-tall (WebKit 301994, 313800). Making .app-full taller doesn't
+     help: its bottom just lands in the undrawn strip. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); }
+  }
 
   body {
     @apply antialiased;
@@ -62,11 +68,10 @@
 }
 
 @layer components {
-  /* Full-screen shell for the app and its sheets. --app-h is set on iPhone home-screen apps (main.tsx). */
+  /* Full-screen shell for the app and its sheets. */
   .app-full {
     position: fixed;
     inset: 0;
-    height: var(--app-h, auto);
     margin: 0 !important; /* a parent's space-y-* margin would push a sheet down */
   }
   /* Shared surface — a lifted lacquer panel: faint top-down sheen, hairline

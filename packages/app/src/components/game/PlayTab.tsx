@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   type GameState,
   type ClaimAction,
@@ -22,14 +22,10 @@ import { Scoreboard, points } from './Scoreboard';
 import { type MatchState, newMatch, advanceMatch, handDeltas } from './match';
 import { db } from '../../lib/db';
 import { getRules } from '../../lib/settings';
-import { consumeLinkedRoom, peekLinkedRoom, savedRoom } from '../../lib/room-link';
-
-// Lazy so Firebase only loads for people who play online; solo stays offline and light.
-const OnlinePlay = lazy(() => import('../online/OnlinePlay').then(m => ({ default: m.OnlinePlay })));
 
 const SPEED_MS: Record<SpeedSetting, number> = { slow: 2000, normal: 1000, fast: 400, instant: 50 };
 
-type PlayView = 'setup' | 'playing' | 'result' | 'matchover' | 'online';
+type PlayView = 'setup' | 'playing' | 'result' | 'matchover';
 
 function startHand(match: MatchState): GameState {
   const gs = createGame(match.humanSeat, match.dealerSeat, match.prevailingWind, match.rules);
@@ -39,10 +35,7 @@ function startHand(match: MatchState): GameState {
 
 export function PlayTab() {
   const { coach, showDeal } = useDisplay();
-  const [linkedRoom] = useState(peekLinkedRoom);
-  const [linkOpen, setLinkOpen] = useState(true);
-  useEffect(consumeLinkedRoom, []);
-  const [view, setView] = useState<PlayView>(linkedRoom || savedRoom() ? 'online' : 'setup');
+  const [view, setView] = useState<PlayView>('setup');
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [match, setMatch] = useState<MatchState | null>(null);
   const [deltas, setDeltas] = useState<number[] | null>(null);
@@ -100,7 +93,7 @@ export function PlayTab() {
     (async () => {
       try {
         const save = await db.gameSaves.where('isActive').equals(1).last();
-        if (!cancelled && save && !linkedRoom && !savedRoom()) {
+        if (!cancelled && save) {
           const parsed = JSON.parse(save.state);
           const gs: GameState | undefined = parsed?.game;
           const m: MatchState | undefined = parsed?.match;
@@ -281,17 +274,9 @@ export function PlayTab() {
     return <div className="h-full flex items-center justify-center text-slate-500 text-sm">Loading…</div>;
   }
 
-  if (view === 'online') {
-    return (
-      <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-500 text-sm">Loading…</div>}>
-        <OnlinePlay initialCode={linkOpen ? linkedRoom : null} onExit={() => { setLinkOpen(false); setView('setup'); }} />
-      </Suspense>
-    );
-  }
-
   if (view === 'setup' || !match) {
     const paused = match && gameState;
-    return <div className="px-4 pt-4"><GameSetup onStart={handleStart} onOnline={() => setView('online')} onResume={paused ? () => setView('playing') : undefined} /></div>;
+    return <div className="px-4 pt-4"><GameSetup onStart={handleStart} onResume={paused ? () => setView('playing') : undefined} /></div>;
   }
 
   const names = kakiNames(match.humanSeat);
@@ -306,7 +291,7 @@ export function PlayTab() {
           <h2 className={`text-2xl font-bold mb-1 ${youWon ? 'text-emerald-400' : 'text-slate-200'}`}>
             {youWon ? 'You finished on top' : 'Match over'}
           </h2>
-          <p className="text-slate-400 text-xs">{match.handNo - 1} hands played</p>
+          <p className="text-slate-400 text-xs">{match.handNo - 1} {match.handNo === 2 ? 'hand' : 'hands'} played</p>
         </section>
         <div className="anim-rise" style={{ animationDelay: '80ms' }}>
           <Scoreboard match={match} amount={match.stakeIndex < 0 ? points : undefined} names={names} stakeBase={stakeBase} />
