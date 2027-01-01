@@ -94,7 +94,7 @@ for (let i = 0; i < 5000 && hands < 3; i++) {
     if (acts.length === 0) continue;
     const pick = acts.find(x => x.type === 'claim' && x.claimType === 'win')
       ?? acts.find(x => x.type === 'skip_claim') ?? acts.find(x => x.type === 'discard');
-    const r = await players[i2].call('playMove', { code: room, action: pick });
+    const r = await players[i2].call('playMove', { code: room, action: pick, seq: v.frames.at(-1).seq });
     assert.equal(r.applied, true, `move refused: ${JSON.stringify(pick)}`);
     moves++;
     acted = true;
@@ -103,6 +103,14 @@ for (let i = 0; i < 5000 && hands < 3; i++) {
   assert.ok(acted, 'game is stuck: no one has a move');
 }
 assert.equal(hands, 3);
+
+// A move held up since an earlier moment of the game is refused, even if it would be legal now.
+{
+  const [va, vb] = [await view(a, room, 0), await view(b, room, 1)];
+  const [who, v] = va.frames.at(-1).actions.length ? [a, va] : [b, vb];
+  const { seq, actions } = v.frames.at(-1);
+  if (v.stage === 'playing') assert.equal((await who.call('playMove', { code: room, action: actions[0], seq: seq - 1 })).applied, false);
+}
 
 // A forged move is ignored, not an error.
 const before = await view(a, room, 0);

@@ -41,13 +41,14 @@ export function useSeat(code: string, seat: number): Seat {
   const lastGame = useRef<GameState | null>(null);
   const lastServerFrame = useRef<FrameView | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clockOffset = useRef(0);
-  const inFlight = useRef(false);
+  const clockOffset = useRef(-Infinity);
+  const inFlight = useRef<object | null>(null); // the move being sent: only that one may undo itself or unlock the hand
 
   const show = useCallback((f: FrameView) => {
     const game = hydrate(f, lastGame.current);
     lastGame.current = game;
     lastServerFrame.current = f;
+    if (f.seq > shownSeq.current) inFlight.current = null; // the table has moved on from the move we sent
     shownSeq.current = f.seq;
     setFrame({ game, actions: f.actions });
   }, []);
@@ -68,7 +69,7 @@ export function useSeat(code: string, seat: number): Seat {
   useEffect(() => {
     const unsub = watchSeat(code, seat, v => {
       if (!v) { setLost(true); return; }
-      clockOffset.current = v.serverNow - Date.now();
+      clockOffset.current = Math.max(clockOffset.current, v.serverNow - Date.now()); // news that came late reads low
       pendingView.current = v;
       // Only the end of a hand waits for the replay. A new hand has to replace the old result screen at once.
       if (v.stage !== 'result' && v.stage !== 'over') setView(v);
@@ -112,21 +113,21 @@ export function useSeat(code: string, seat: number): Seat {
     return () => clearInterval(id);
   }, [deadline, code]);
 
-  const away = view?.players[seat]?.away ?? false;
   const back = useCallback(() => { comeBack(code).catch(() => { /* retried on next visibility change */ }); }, [code]);
 
-  // Coming back to the app means you're back at the table.
+  // Coming back to the app means you're back at the table. This phone may not know yet that it was
+  // marked away while it slept, so always say so; the server ignores it if you weren't.
   useEffect(() => {
-    if (!away) return;
     const onVisible = () => { if (document.visibilityState === 'visible') back(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [away, back]);
+  }, [back]);
 
   const move = useCallback((action: GameAction) => {
     const cur = lastGame.current;
     if (!cur || inFlight.current) return;
-    inFlight.current = true;
+    const sending = {};
+    inFlight.current = sending;
     // Show your own move at once. The server's next frame replaces this either way.
     let optimistic = cur;
     if (action.type === 'discard') {
@@ -145,14 +146,17 @@ export function useSeat(code: string, seat: number): Seat {
     lastGame.current = optimistic;
     setFrame({ game: optimistic, actions: [] });
 
-    const undo = () => {
-      const last = lastServerFrame.current;
-      if (last && shownSeq.current === last.seq) show(last);
+    const settled = (ok: boolean) => {
+      if (inFlight.current !== sending) return;
+      inFlight.current = null;
+      if (!ok && lastServerFrame.current) show(lastServerFrame.current);
     };
-    playMove(code, action)
-      .then(r => { if (!r.applied) undo(); })
-      .catch(() => { undo(); setError('That move did not reach the table. Try again.'); })
-      .finally(() => { inFlight.current = false; });
+    playMove(code, action, shownSeq.current)
+      .then(r => settled(r.applied))
+      .catch(() => {
+        if (inFlight.current === sending) setError('That move did not reach the table. Try again.');
+        settled(false);
+      });
   }, [code, seat, show]);
 
   return {

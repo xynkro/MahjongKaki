@@ -41,6 +41,7 @@ export interface Table {
   deltas: SeatTotals | null;
   deadline: number | null;
   seq: number;           // last frame number issued
+  at?: number;           // when it last changed; the server keeps this strictly rising
 }
 
 export type TableResult = { table: Table; frames: GameState[] };
@@ -199,8 +200,10 @@ function sameAction(a: GameAction, b: GameAction): boolean {
 }
 
 // A player's move. Anything not currently legal for that seat is ignored, never
-// applied: late taps and forged requests both land here.
-export function act(table: Table, uid: string, action: GameAction, now: number): TableResult | null {
+// applied: late taps and forged requests both land here. `seq` is the frame the player was looking
+// at: a request held up on a bad line must not land on their next turn.
+export function act(table: Table, uid: string, action: GameAction, now: number, seq?: number): TableResult | null {
+  if (seq !== undefined && seq !== table.seq) return null;
   const seat = seatOf(table, uid);
   const game = table.game;
   if (seat === -1 || table.stage !== 'playing' || !game) return null;

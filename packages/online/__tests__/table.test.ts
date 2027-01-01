@@ -85,6 +85,13 @@ describe('legality', () => {
     expect(act(table, 'u0', { type: 'claim', claimType: 'win', player: 0, tilesFromHand: [] }, 1)).toBeNull();
   });
 
+  it('refuses a move made on an earlier frame, even one that would be legal now', () => {
+    const { table } = startMatch(room('A', 'B'), 0);
+    const move = pickFor(table, 0);
+    expect(act(table, 'u0', move, 1, table.seq - 1)).toBeNull();
+    expect(act(table, 'u0', move, 1, table.seq)).not.toBeNull();
+  });
+
   it('accepts an action whatever order its fields arrive in', () => {
     const { table } = startMatch(room('A'), 0);
     const tile = table.game!.hands[0][0];

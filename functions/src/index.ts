@@ -72,7 +72,7 @@ function expiry(now: number) {
 }
 
 function write(tx: Transaction, code: string, { table, frames }: TableResult, now: number, before?: Table) {
-  tx.set(secretRef(code), { json: JSON.stringify(table), expireAt: expiry(now) });
+  tx.set(secretRef(code), { json: JSON.stringify({ ...table, at: now }), expireAt: expiry(now) });
   table.players.forEach((p, seat) => {
     if (p.uid === null) {
       // Seat just handed to the AI: its old owner loses the view.
@@ -95,7 +95,8 @@ async function withTable(
     const snap = await tx.get(secretRef(code));
     if (!snap.exists) throw new HttpsError('not-found', 'No room with that code.');
     const table = JSON.parse(snap.get('json')) as Table;
-    const now = Date.now();
+    // Phones put updates in order by this time, so it must rise even if two servers' clocks disagree.
+    const now = Math.max(Date.now(), (table.at ?? 0) + 1);
     const result = change(table, now);
     if (!result) return false;
     write(tx, code, result, now, table);
@@ -152,10 +153,10 @@ export const startRoom = onCall(opts, async req => {
 export const playMove = onCall(opts, async req => {
   const uid = uidOf(req);
   const code = codeOf(req.data);
-  const action = (req.data as { action?: GameAction }).action;
+  const { action, seq } = req.data as { action?: GameAction; seq?: unknown };
   if (!action || typeof action !== 'object') throw new HttpsError('invalid-argument', 'No move given.');
   // A refused move isn't an error: it is usually a late tap, and the view already shows the truth.
-  const applied = await withTable(code, (table, now) => act(table, uid, action, now));
+  const applied = await withTable(code, (table, now) => act(table, uid, action, now, typeof seq === 'number' ? seq : undefined));
   return { applied };
 });
 

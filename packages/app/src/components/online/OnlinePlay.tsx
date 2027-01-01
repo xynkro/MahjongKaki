@@ -237,10 +237,11 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
         {me.isHost ? (
           <button
             type="button"
-            onClick={() => { haptics.success(); startRoom(code).catch(e => setReadyError(friendlyError(e))); }}
-            className="w-full min-h-[52px] btn-primary rounded-xl text-base font-semibold"
+            disabled={sent}
+            onClick={() => { haptics.success(); setSent(true); setReadyError(null); startRoom(code).catch(e => { setSent(false); setReadyError(friendlyError(e)); }); }}
+            className="w-full min-h-[52px] btn-primary rounded-xl text-base font-semibold disabled:opacity-40"
           >
-            {humans === 4 ? 'Start' : `Start with ${4 - humans} AI`}
+            {sent ? 'One moment…' : humans === 4 ? 'Start' : `Start with ${4 - humans} AI`}
           </button>
         ) : (
           <p className="text-sm text-slate-300 text-center">Waiting for the host to start…</p>
