@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, type MutableRefObject } from 'react';
 import { coachDiscard, tileName } from '../../lib/coach';
 import { useDisplay } from '../../lib/display';
 import { type GameState, type GameAction, instantPayments, paymentUnits } from '@mahjongkaki/game';
@@ -12,7 +12,7 @@ import { Table3D } from './Table3D';
 import { SeatPlate, CallSplash, type Purse } from './SeatPlate';
 import { PayFlight } from './ChipFlight';
 import { useTableEvents } from './useTableEvents';
-import { FLIGHT_MS } from './table-layout';
+import { FLIGHT_MS, firstRow } from './table-layout';
 import { turnGuide } from '../../lib/guide';
 import { kakiAt, kakiNames } from '../../lib/kaki';
 import { useImmersive, useLandscape } from '../../lib/immersive';
@@ -27,6 +27,9 @@ function BonusPicture({ tile, className }: { tile: BonusTile; className: string 
   if (tile.kind === 'animal') return <AnimalArt animal={tile.animal} className={className} />;
   return <FlowerArt tile={tile.kind === 'flower' ? { kind: 'flower', name: tile.flower } : { kind: 'season', name: tile.season }} className={className} />;
 }
+
+/** The last draw you have seen, with your kong and flower counts at that point. */
+export interface Taken { draw: string; kongs: number; flowers: number }
 
 interface GameBoardProps {
   state: GameState;
@@ -51,6 +54,8 @@ interface GameBoardProps {
   /** Play vs AI: the Faster button (AI moves quicker; your own turns are never timed). */
   fast?: boolean;
   onToggleFast?: () => void;
+  /** Play vs AI: saved with the game, so a draw still waiting in the wall is still waiting after a restart. */
+  takenRef?: MutableRefObject<Taken | null>;
   /** Opens the game options (view, guide, coach…). */
   onOptions?: () => void;
 }
@@ -194,7 +199,7 @@ function IconButton({ icon, label, onClick, pressed }: { icon: keyof typeof icon
 
 export function GameBoard({
   state, availableActions, onDiscard, onDeclareKong, onTsumo, onQuit, instant = false, purse, seatNames, statusText, allowCoach = true,
-  dealIntro = false, onDealDone, fast, onToggleFast, onOptions,
+  dealIntro = false, onDealDone, fast, onToggleFast, onOptions, takenRef,
 }: GameBoardProps) {
   useImmersive(true);
   const landscape = useLandscape();
@@ -217,9 +222,10 @@ export function GameBoard({
   const kongs = state.melds[hs].filter(m => m.type === 'kong').length;
   // Which draw this is, by value: online, every frame is a fresh copy of the same one.
   const drawKey = state.lastDraw ? `${state.lastDraw.player}:${state.lastDraw.tile}:${state.wall.length}:${kongs}` : '';
-  const [taken, setTaken] = useState({ draw: drawKey, kongs, flowers: state.flowers[hs].length });
+  const now: Taken = { draw: drawKey, kongs, flowers: state.flowers[hs].length };
+  const [taken, setTaken] = useState<Taken>(takenRef?.current ?? now);
   const awaiting = allowCoach && drawYourself && isHumanTurn && state.lastDraw?.player === hs && drawKey !== taken.draw ? state.lastDraw : null;
-  const markTaken = () => setTaken({ draw: drawKey, kongs, flowers: state.flowers[hs].length });
+  const markTaken = () => { setTaken(now); if (takenRef) takenRef.current = now; };
   useEffect(() => { if (!awaiting) markTaken(); }, [awaiting !== null, drawKey, kongs, state.flowers[hs].length]); // eslint-disable-line react-hooks/exhaustive-deps
   const fromBack = kongs > taken.kongs;
   const newFlowers = awaiting ? state.flowers[hs].length - taken.flowers : 0;
@@ -260,7 +266,7 @@ export function GameBoard({
   useEffect(() => { if (dealIntro && intro.step === 'deal' && intro.dealt > 0) sound.deal(); }, [dealIntro, intro.step, intro.dealt]);
 
   // Draw flash: a big look at your new tile before it joins the hand.
-  const flashedDraw = useRef(drawKey);
+  const flashedDraw = useRef(taken.draw);
   const [drawFlash, setDrawFlash] = useState<{ tile: number; nonce: number } | null>(null);
   useEffect(() => {
     const ld = state.lastDraw;
@@ -281,6 +287,15 @@ export function GameBoard({
     haptics.tap();
     markTaken();
   }
+
+  // Upright, the call bar reaches over the table: measure how far, so your sets and flowers can move clear.
+  const railRef = useRef<HTMLDivElement>(null);
+  const [claimCover, setClaimCover] = useState(0);
+  const calling = !landscape && state.phase === 'claim' && availableActions.length > 0 && state.pendingClaims.some(c => c.player === hs);
+  useLayoutEffect(() => {
+    const bar = calling ? document.querySelector<HTMLElement>('.claim-sheet') : null;
+    setClaimCover(bar && railRef.current ? Math.max(0, Math.round(railRef.current.getBoundingClientRect().top - bar.offsetTop) + 4) : 0);
+  }, [calling]);
 
   // The latest throw. Skipped claims leave it in the pool; a claimed one leaves it, and then the
   // board says who took it instead of showing an older tile as if it were new.
@@ -378,6 +393,7 @@ export function GameBoard({
         lastIdx={liveLast ? lastIdx : -1}
         compact={!landscape}
         hideFlowers={dealIntro && intro.step !== 'flowers'}
+        raise={claimCover}
         animate={!instant}
         onFail={() => setNoWebgl(true)}
       >
@@ -451,7 +467,7 @@ export function GameBoard({
       {awaiting && <button onClick={takeFromWall} className={`${btn} btn-primary anim-pop`}>Draw</button>}
       {canAct && selected && <button onClick={() => throwTile(selected.tile)} className={`${btn} btn-primary anim-pop`}>Throw</button>}
       {canAct && kongActions.map((a, i) => (
-        <button key={i} onClick={() => { if (a.type === 'declare_kong') { haptics.select(); onDeclareKong(a.tile); } }} className={`${btn} bg-amber-600 text-white`}>Kong</button>
+        <button key={i} onClick={() => { if (a.type === 'declare_kong') { haptics.select(); onDeclareKong(a.tile); } }} className={`${btn} bg-amber-600 text-white`}>Kong{kongActions.length > 1 && a.type === 'declare_kong' ? ` ${tileName(a.tile)}` : ''}</button>
       ))}
       {canAct && canTsumo && (
         <button onClick={() => { haptics.select(); onTsumo(); }} className={`${btn} anim-tsumo bg-red-600 text-white`}>Zimo!</button>
@@ -579,9 +595,9 @@ export function GameBoard({
       </div>
       <div className="grid grid-cols-4 gap-1 px-1 py-1.5">{[leftSeat, acrossSeat, rightSeat, hs].map(s => plate(s, 'seat-plate-tall'))}</div>
       <div className="relative flex-1 min-h-0">{table}</div>
-      <div className="table-rail px-1.5 pt-1.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 0.5rem)' }}>
+      <div ref={railRef} className="table-rail px-1.5 pt-1.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 0.5rem)' }}>
         <div className="min-h-[44px] mb-1.5 flex flex-col justify-center">{stripRow}</div>
-        <div className="flex justify-center min-h-[140px] items-end">{hand}</div>
+        <div className="flex justify-center min-h-[140px] items-end"><div style={{ maxWidth: firstRow(myTiles) * 50 }}>{hand}</div></div>
       </div>
       {overlays}
     </div>

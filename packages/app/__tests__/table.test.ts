@@ -3,7 +3,7 @@ import { applyAction, createGame, type GameState } from '@mahjongkaki/game';
 import { animal, flower, season, pung, suit } from '@mahjongkaki/engine';
 import { ALL_PROFILES, aiDecide } from '@mahjongkaki/ai';
 import { beforeFlowers, bonusNote, payNote, tableEvents } from '../src/lib/table-events';
-import { CAM_DIST, LONG, TILT, layoutTable, toScreen, type Piece, type View } from '../src/components/game/table-layout';
+import { CAM_DIST, LONG, TILT, firstRow, layoutTable, toScreen, type Piece, type View } from '../src/components/game/table-layout';
 
 const names = ['You', 'Uncle Hock', 'Auntie Lan', 'Ah Tan'];
 const name = (s: number) => names[s];
@@ -39,6 +39,26 @@ describe('table events', () => {
     expect(bonusNote(s, 0, animal('cat'), name)).toContain('Get the rat too and everyone pays you.');
     expect(payNote({ seat: 2, reason: 'Flower pair', units: 2, from: 0 }, 0, name, '20¢')).toBe('Auntie Lan has your flower pair. You pay 20¢.');
   });
+});
+
+it('splits an upright hand between suits, never more than seven to a row', () => {
+  expect(firstRow([0, 1, 2, 9, 10, 11, 18, 19, 20, 20])).toBe(6);
+  expect(firstRow([0, 1, 2, 3, 4, 5, 6, 7, 8, 8])).toBe(5);
+  expect(firstRow([0, 1, 2, 3, 4, 5, 6, 27])).toBe(4);
+  for (let n = 8; n <= 14; n++) { const f = firstRow(Array.from({ length: n }, (_, i) => i * 2)); expect(f).toBeLessThanOrEqual(7); expect(n - f).toBeLessThanOrEqual(f); }
+});
+
+it('lifts your sets and flowers clear of the call bar, and everything makes room when it is crowded', () => {
+  const v: View = { w: 375, h: 492, compact: true, padL: 0, padR: 0 };
+  const at = (g: GameState, raise: number) => layoutTable(g, v, { dice: { a: 3, b: 4 }, handCount: () => 13, lastIdx: -1, raise }).pieces;
+  const early = { ...bare(), flowers: [[flower('plum')], [], [], []] } as GameState;
+  const crowded = { ...early, discardLog: Array.from({ length: 80 }, (_, i) => ({ player: i % 4, tile: i % 34 })) } as GameState;
+  for (const g of [early, crowded]) {
+    const all = at(g, 78).filter(p => p.face !== undefined).map(p => ({ key: p.key, ...box(v, p) }));
+    const mine = all.find(p => p.key === 'f0-0')!;
+    expect(mine.y1).toBeLessThan(v.h - 76);
+    for (const b of all) if (b !== mine) expect(Math.min(mine.x1, b.x1) - Math.max(mine.x0, b.x0) > 2 && Math.min(mine.y1, b.y1) - Math.max(mine.y0, b.y0) > 2, b.key).toBe(false);
+  }
 });
 
 /** Play a hand with the AI until late on, so there are plenty of throws and sets on the table. */

@@ -185,7 +185,11 @@ export const sound = {
   call(what: Call, who: Voice) {
     if (!enabled) return;
     const c = getCtx(); if (!c || !output) return;
-    if (!calls) { void loadCalls(c); return; }
+    if (!calls) { // the first shout of a session: say it once the voices arrive, unless the moment has passed
+      const asked = Date.now();
+      void loadCalls(c).then(() => { if (calls && Date.now() - asked < 1500) sound.call(what, who); });
+      return;
+    }
     const src = c.createBufferSource();
     src.buffer = calls;
     const g = c.createGain();

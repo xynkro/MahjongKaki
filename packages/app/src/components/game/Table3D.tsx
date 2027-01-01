@@ -27,6 +27,8 @@ interface TableProps {
   lastIdx: number;
   /** Upright phone: a taller, narrower table. */
   compact?: boolean;
+  /** Lift your own sets and flowers this many px, clear of the call bar. */
+  raise?: number;
   /** Deal intro before the flowers step: bonus tiles haven't been laid out yet. */
   hideFlowers?: boolean;
   /** False at instant speed: tiles jump straight to their places. */
@@ -79,7 +81,7 @@ export function Table3D(props: TableProps) {
   const layout = useMemo(
     () => (view ? layoutTable(state, view, props) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, view, props.front, props.back, props.built, props.showBreak, props.lastIdx, props.hideFlowers, props.dice, [0, 1, 2, 3].map(props.handCount).join()],
+    [state, view, props.front, props.back, props.built, props.showBreak, props.lastIdx, props.hideFlowers, props.raise, props.dice, [0, 1, 2, 3].map(props.handCount).join()],
   );
   useEffect(() => {
     if (!layout || !handle.current) return;

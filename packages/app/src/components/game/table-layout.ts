@@ -79,6 +79,15 @@ export function fitWidth(r: Rect, n: number, max: number): { s: number; cols: nu
   return { s: 8, cols: Math.max(1, Math.floor((w + GAP) / (8 + GAP))) };
 }
 
+/** Your hand in two rows, upright: how many go on the first. About half, cut between suits when it can be. */
+export function firstRow(tiles: number[], max = 7): number {
+  if (tiles.length <= max) return max;
+  const t = [...tiles].sort((a, b) => a - b);
+  const half = Math.ceil(t.length / 2);
+  for (let i = half; i <= Math.min(max, half + 1); i++) if (Math.floor(t[i] / 9) !== Math.floor(t[i - 1] / 9)) return i;
+  return half;
+}
+
 const flat = (x: number, z: number, s: number, lift = 0): Pose => ({ x, y: (THICK * s) / 2 + lift, z, rx: 0, ry: 0, s });
 
 interface Options {
@@ -91,6 +100,10 @@ interface Options {
   /** discardLog index of the throw to hold up, or -1. */
   lastIdx: number;
   hideFlowers?: boolean;
+  /** Keep your own sets and flowers this many px clear of the bottom edge (the call bar covers it). */
+  raise?: number;
+  /** Set by layoutTable itself when `raise` has no free felt: everything makes room instead. */
+  reserve?: number;
 }
 
 export function layoutTable(state: GameState, v: View, o: Options): TableLayout {
@@ -112,7 +125,8 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
   const inL = L + handW + wallBand, inR = R - handW - wallBand; // inside the side walls
   const topWallY = compact ? 2 : 22, topShownY = topWallY + (compact ? 20 : 26); // upright, no room for the backs across from you
   const mineH = compact ? 40 : 38;
-  const botWallY = h - mineH - (compact ? 18 : 24);
+  const low = h - (o.reserve ?? 0);
+  const botWallY = low - mineH - (compact ? 18 : 24);
   const y0 = topShownY + showS * LONG * C + 6, y1 = botWallY - 5; // throws live between these
   const midL = inL + sideShown, midR = inR - sideShown;
 
@@ -200,7 +214,7 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
       const edge = compact ? inL + 4 : 150; // sideways, your name plate has the corner
       const r = toWorld(v, side === 'top'
         ? { x0: midL, x1: midR, y0: topShownY, y1: topShownY + 30 }
-        : { x0: compact ? edge : v.padL + edge, x1: w - (compact ? edge : v.padR + 60), y0: h - mineH, y1: h - 2 });
+        : { x0: compact ? edge : v.padL + edge, x1: w - (compact ? edge : v.padR + 60), y0: low - mineH, y1: low - 2 });
       const width = (s: number) => melds.length * (3 * (s + 1) + s * 0.35) + bonus.length * (s + 1);
       let s = side === 'top' ? (compact ? 20 : showS) : compact ? 30 : 31;
       while (s > 10 && width(s) > r.x1 - r.x0) s -= 0.5;
@@ -240,6 +254,15 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
         ...flat(r.x0 + inset + s / 2 + (k % cols) * (s + GAP), r.y0 + s * LONG / 2 + Math.floor(k / cols) * (s * LONG + GAP), last ? s * 1.2 : s, last ? 14 : 0),
       });
     });
+  }
+
+  if (o.raise) {
+    const mine = pieces.filter(p => p.key.startsWith(`m${hs}-`) || p.key.startsWith(`f${hs}-`));
+    const others = pieces.filter(p => p.face !== undefined && !mine.includes(p));
+    const dz = zAt(h - 2) - zAt(h - 2 - o.raise);
+    const hits = (a: Piece, b: Piece) => Math.abs(a.x - b.x) < (a.s + b.s) / 2 && Math.abs(a.z - dz - b.z) < ((a.s + b.s) / 2) * LONG;
+    if (mine.some(a => others.some(b => hits(a, b)))) return layoutTable(state, v, { ...o, raise: 0, reserve: o.raise });
+    for (const p of mine) p.z -= dz;
   }
 
   const anchors: { x: number; y: number }[] = [];

@@ -16,6 +16,10 @@ function savedName(): string {
   try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; }
 }
 
+function keepNick(nick: string) {
+  try { localStorage.setItem(NAME_KEY, nick); } catch { /* re-typed next time */ }
+}
+
 export function OnlinePlay({ initialCode, onExit }: { initialCode: string | null; onExit: () => void }) {
   const [seated, setSeated] = useState<{ code: string; seat: number } | null>(null);
   const [name, setName] = useState(savedName);
@@ -37,9 +41,7 @@ export function OnlinePlay({ initialCode, onExit }: { initialCode: string | null
     }
   };
 
-  const keepName = () => {
-    try { localStorage.setItem(NAME_KEY, name.trim()); } catch { /* re-typed next time */ }
-  };
+  const keepName = () => keepNick(name.trim());
 
   // Back into a room this phone is still in. joinRoom gives a seated player their own seat back.
   const resumed = useRef(false);
@@ -138,6 +140,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [sent, setSent] = useState(false);
   const [readyError, setReadyError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null); // the new nickname being typed, or null
   const { view, game } = s;
 
   useEffect(() => { if (s.lost) onLeft(); }, [s.lost]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -171,6 +174,20 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
 
   if (view.stage === 'lobby') {
     const humans = view.players.filter(p => !p.isAi).length;
+    const rename = async () => {
+      const nick = draft!.trim();
+      setSent(true);
+      setReadyError(null);
+      try {
+        await joinRoom(code, nick); // already seated: the server keeps the seat and takes the new name
+        keepNick(nick);
+        setDraft(null);
+      } catch (e) {
+        setReadyError(friendlyError(e));
+      } finally {
+        setSent(false);
+      }
+    };
     const share = async () => {
       haptics.select();
       const url = roomLink(code);
@@ -191,11 +208,27 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
           <ul className="space-y-2">
             {view.players.map((p, i) => (
               <li key={i} className="flex items-center justify-between text-sm min-h-[28px]">
-                <span className={p.isAi ? 'text-slate-500' : 'text-slate-100'}>{i === seat ? `${p.name} (you)` : p.isAi ? 'Empty: AI plays' : p.name}</span>
+                <span className={`min-w-0 truncate ${p.isAi ? 'text-slate-500' : 'text-slate-100'}`}>{i === seat ? `${p.name} (you)` : p.isAi ? 'Empty: AI plays' : p.name}</span>
                 {p.isHost && <span className="text-xs text-amber-400">Host</span>}
               </li>
             ))}
           </ul>
+          {draft === null ? (
+            <button type="button" onClick={() => setDraft(me.name)} className="mt-3 min-h-[44px] w-full btn-ghost rounded-xl text-sm font-medium">Change my name</button>
+          ) : (
+            <form onSubmit={e => { e.preventDefault(); void rename(); }} className="mt-3 flex gap-2">
+              <input
+                aria-label="Your nickname"
+                autoFocus
+                value={draft}
+                maxLength={16}
+                autoComplete="off"
+                onChange={e => setDraft(e.target.value)}
+                className="flex-1 min-w-0 min-h-[44px] rounded-lg bg-slate-900/60 border border-slate-700/60 px-3 text-base text-slate-100 outline-none focus:border-amber-400/60"
+              />
+              <button type="submit" disabled={sent || !draft.trim()} className="min-h-[44px] px-5 btn-primary rounded-lg text-sm font-semibold disabled:opacity-40">Save</button>
+            </form>
+          )}
         </section>
         {s.error && <p role="alert" className="text-sm text-red-300 text-center">{s.error}</p>}
         {me.isHost ? (

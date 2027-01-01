@@ -46,6 +46,7 @@ describe('seating', () => {
   it('turns away a newcomer after the deal but lets a seated player back', () => {
     const { table } = startMatch(room('A', 'B'), 0);
     expect(join(table, 'u9', 'Late')).toBeNull();
+    expect(join(table, 'u1', 'B2')!.table.players[1].name).toBe('B2'); // a new name still counts once play has begun
     expect(join(table, 'u1', 'B')!.seat).toBe(1);
   });
 });

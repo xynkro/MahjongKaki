@@ -10,7 +10,7 @@ import {
 } from '@mahjongkaki/game';
 import { ALL_PROFILES, aiDecide } from '@mahjongkaki/ai';
 import { GameSetup, type SpeedSetting, type MatchConfig } from './GameSetup';
-import { GameBoard } from './GameBoard';
+import { GameBoard, type Taken } from './GameBoard';
 import { ClaimOverlay } from './ClaimOverlay';
 import { GameOptions } from './GameOptions';
 import { coachClaim } from '../../lib/coach';
@@ -63,13 +63,14 @@ export function PlayTab() {
   const latestRef = useRef<{ gs: GameState | null; match: MatchState | null; view: PlayView }>({
     gs: null, match: null, view: 'setup',
   });
+  const takenRef = useRef<Taken | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /** `deltas` marks a finished hand: the match has already moved on, and only the result is left to show. */
   async function persistSave(gs: GameState, m: MatchState, deltas?: number[]) {
     try {
       const payload = {
-        state: JSON.stringify({ game: gs, match: m, deltas }),
+        state: JSON.stringify({ game: gs, match: m, deltas, taken: takenRef.current }),
         difficulty: m.difficulty, speed: m.speed, isActive: 1 as const, updatedAt: Date.now(),
       };
       if (saveIdRef.current != null) {
@@ -105,6 +106,7 @@ export function PlayTab() {
           const m: MatchState | undefined = parsed?.match;
           if (gs && m && Array.isArray(gs.hands) && gs.phase && gs.phase !== 'finished') {
             saveIdRef.current = save.id ?? null;
+            takenRef.current = parsed.taken ?? null;
             setMatch(m);
             setGameState(gs);
             setView('playing');
@@ -152,6 +154,7 @@ export function PlayTab() {
     await endSave();
     const m = newMatch(config, getRules());
     const gs = startHand(m);
+    takenRef.current = null;
     setMatch(m);
     setGameState(gs);
     setDeltas(null);
@@ -245,6 +248,7 @@ export function PlayTab() {
   function nextHand() {
     if (!match) return;
     const gs = startHand(match);
+    takenRef.current = null;
     setGameState(gs);
     setDeltas(null);
     setDealing(showDeal);
@@ -363,6 +367,7 @@ export function PlayTab() {
           fast={fast}
           onToggleFast={() => setFast(!fast)}
           onOptions={() => setOptionsOpen(true)}
+          takenRef={takenRef}
         />
       </div>
       {showClaimOverlay && (

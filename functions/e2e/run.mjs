@@ -48,6 +48,10 @@ assert.equal(lobby.players[0].name, 'Annie B');
 assert.equal(lobby.players[1].name, 'Ben');
 assert.equal(lobby.players[2].isAi, true);
 
+// Changing your name in the lobby keeps your seat, and everyone sees it
+assert.equal((await b.call('joinRoom', { code: room, name: 'Benny' })).seat, 1);
+assert.equal((await view(a, room, 0)).players[1].name, 'Benny');
+
 // Only the host starts
 await b.call('startRoom', { code: room }).then(() => assert.fail(), e => assert.equal(code(e), 'functions/permission-denied'));
 await a.call('startRoom', { code: room });

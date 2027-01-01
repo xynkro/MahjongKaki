@@ -77,11 +77,11 @@ export function humans(table: Table): Player[] {
   return table.players.filter(p => p.uid !== null);
 }
 
-// Seat a player in the lobby. Returns their seat, or null if the room can't take them.
+// Seat a player in the lobby, or give a seated player their own seat back under the name they now use.
+// Returns their seat, or null if the room can't take them.
 export function join(table: Table, uid: string, name: string): { table: Table; seat: number } | null {
   const existing = seatOf(table, uid);
   if (existing !== -1) {
-    if (table.stage !== 'lobby') return { table, seat: existing };
     const players = table.players.map((p, i) => (i === existing ? { ...p, name } : p));
     return { table: { ...table, players }, seat: existing };
   }
