@@ -13,7 +13,7 @@ export function SoundOptions() {
       </Row>
       {on && (
         <>
-          <Row label="Play when the phone is on silent" desc="iPhone only. It also pauses any music you have on.">
+          <Row label="Play when the phone is on silent" desc="iPhone only. Turn this off if you want your own music to keep playing.">
             <Toggle value={loud} onChange={v => { sound.setPlaysOnSilent(v); setLoud(v); void sound.test(); }} />
           </Row>
           <button type="button" onClick={() => void sound.test()} className="w-full min-h-[44px] text-left text-[15px] font-medium text-accent">Test the sound</button>

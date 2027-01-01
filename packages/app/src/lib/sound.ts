@@ -1,8 +1,8 @@
 // Original sound effects, worked out in code (Web Audio). The only recordings are the spoken calls
 // (calls.mp3: Chow, Pung, Kong, Hu, Zimo in four voices), made with an open speech model.
 // Routed through ./haptics so every existing feedback call also plays a sound.
-// Works on iOS Safari (unlike navigator.vibrate). Note iOS mutes Web Audio when the
-// ring/silent switch is on silent; a page can't detect that.
+// Works on iOS Safari (unlike navigator.vibrate). iOS mutes Web Audio when the phone is on silent,
+// and a page can't detect that, so by default we ask to be treated as media (see applySession).
 
 import { useSyncExternalStore } from 'react';
 import callsUrl from '../assets/calls.mp3';
@@ -13,18 +13,29 @@ let output: GainNode | null = null;
 let unlocked = false;
 let enabled = true;
 try { enabled = localStorage.getItem('mk_sound') !== '0'; } catch { /* private mode */ }
-// Play even when the iPhone's side switch is on silent. Off by default: it also pauses other audio.
-let loud = false;
-try { loud = localStorage.getItem('mk_sound_silent') === '1'; } catch { /* private mode */ }
-function applySession() {
+// Play even when the iPhone is on silent, like a video does. The cost: it pauses other audio.
+let loud = true;
+try { loud = localStorage.getItem('mk_sound_silent') !== '0'; } catch { /* private mode */ }
+function applySession(type: string = loud ? 'playback' : 'ambient') {
   const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-  if (s) try { s.type = loud ? 'playback' : 'ambient'; } catch { /* not supported */ }
+  if (s) try { s.type = type; } catch { /* not supported */ }
+}
+
+/**
+ * Throw the audio engine away; the next tap builds a new one. After a call or a trip out of the app
+ * iOS can hand back a context that says 'running' but is silent, or one that never resumes (WebKit
+ * bugs 276016, 281566). Going through 'auto' also makes iOS take the session type afresh: it ignores
+ * being told the same one twice (323104). It lets go of the phone's audio too, so music isn't paused.
+ */
+function drop() {
+  ctx?.close().catch(() => {});
+  ctx = null; output = null; unlocked = false;
+  applySession('auto');
 }
 
 function getCtx(): AudioContext | null {
   // Before the first gesture audio can't start, and queued sounds would all fire at once.
   if (typeof window === 'undefined' || !unlocked || document.hidden) return null;
-  if (ctx?.state === 'closed') { ctx = null; output = null; knocks = null; calls = null; }
   if (!ctx) {
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return null;
@@ -37,7 +48,7 @@ function getCtx(): AudioContext | null {
     master.connect(limiter);
     limiter.connect(ctx.destination);
     output = master;
-    void loadCalls(ctx);
+    if (!calls) void loadCalls(ctx);
   }
   // iOS reports 'interrupted' after a call or leaving the app, so anything but 'running' resumes.
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -53,15 +64,14 @@ function unlock() {
   silent.buffer = c.createBuffer(1, 1, 22050);
   silent.connect(c.destination);
   silent.start();
+  setTimeout(() => { if (ctx === c && c.state !== 'running') drop(); }, 1500); // stuck: start again at the next tap
 }
 
 if (typeof window !== 'undefined') {
   for (const ev of ['touchend', 'pointerup', 'click', 'keydown']) {
     window.addEventListener(ev, unlock, { capture: true, passive: true });
   }
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
-  });
+  document.addEventListener('visibilitychange', drop);
 }
 
 interface BlipOpts { type?: OscillatorType; vol?: number; slideTo?: number; delay?: number }
@@ -171,6 +181,7 @@ export const sound = {
   setEnabled(v: boolean) {
     enabled = v;
     try { localStorage.setItem('mk_sound', v ? '1' : '0'); } catch { /* ignore */ }
+    if (!v) drop();
     watchers.forEach(f => f());
   },
   get playsOnSilent() { return loud; },
