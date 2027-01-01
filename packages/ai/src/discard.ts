@@ -10,14 +10,17 @@ export interface DiscardCandidate {
   combinedScore: number;
 }
 
+/** `shown`: every set on the table, anyone's. Those tiles are gone, so they can't help the hand. */
 export function evaluateDiscards(
   hand: number[],
-  melds: Meld[],
+  shown: Meld[],
   discardPonds: number[][],
   profile: AiProfile,
 ): DiscardCandidate[] {
   const currentShanten = shanten(hand);
-  const ukeireResults = ukeire(hand);
+  const visible = new Array<number>(34).fill(0);
+  for (const t of [...hand, ...discardPonds.flat(), ...shown.flatMap(m => m.tiles.map(tileToIndex))]) visible[t]++;
+  const ukeireResults = ukeire(hand, visible);
   const ukeireMap = new Map<number, UkeireResult>();
   for (const r of ukeireResults) ukeireMap.set(r.tileIndex, r);
 
@@ -99,11 +102,11 @@ function tileSafety(tile: number, discardPonds: number[][], hand: number[]): num
 
 export function pickDiscard(
   hand: number[],
-  melds: Meld[],
+  shown: Meld[],
   discardPonds: number[][],
   profile: AiProfile,
 ): number {
-  const candidates = evaluateDiscards(hand, melds, discardPonds, profile);
+  const candidates = evaluateDiscards(hand, shown, discardPonds, profile);
   if (candidates.length === 0) return hand[0];
 
   if (Math.random() < profile.efficiencySkill) {

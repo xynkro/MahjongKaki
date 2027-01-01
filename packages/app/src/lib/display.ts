@@ -9,7 +9,7 @@ export interface DisplayConfig {
   tooltips: boolean;
   /** Play vs AI: suggest a throw on your turn, with a one-line reason. */
   coach: boolean;
-  /** Show AI-game scores in cents/dollars instead of points. Off by default; never used online. */
+  /** Play vs AI with pretend money on the name plates instead of points. Never used online. */
   money: boolean;
   /** Play vs AI: on your turn, tap the wall to take your tile instead of it arriving by itself. */
   drawYourself: boolean;
@@ -21,7 +21,7 @@ export interface DisplayConfig {
   turnGuide: boolean;
 }
 
-const DEFAULT: DisplayConfig = { tileMode: 'beginner', tooltips: true, coach: true, money: false, drawYourself: true, showDeal: true, table3d: true, turnGuide: true };
+const DEFAULT: DisplayConfig = { tileMode: 'beginner', tooltips: true, coach: true, money: true, drawYourself: true, showDeal: true, table3d: true, turnGuide: true };
 const KEY = 'mk_display';
 
 let cfg: DisplayConfig = load();
@@ -30,7 +30,10 @@ const listeners = new Set<() => void>();
 function load(): DisplayConfig {
   try {
     const raw = localStorage.getItem(KEY);
-    return raw ? { ...DEFAULT, ...JSON.parse(raw) } : DEFAULT;
+    const saved = raw ? JSON.parse(raw) : {};
+    // Play money became the default on 1 Jan 2027. Older saves hold the old default, not a choice.
+    if (localStorage.getItem('mk_display_v') !== '2') { delete saved.money; localStorage.setItem('mk_display_v', '2'); }
+    return { ...DEFAULT, ...saved };
   } catch {
     return DEFAULT;
   }

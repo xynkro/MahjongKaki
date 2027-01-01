@@ -1,26 +1,31 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { coachDiscard, tileName } from '../../lib/coach';
-import { useDisplay, setDisplay } from '../../lib/display';
-import { type GameState, type GameAction } from '@mahjongkaki/game';
-import { tileToIndex, type Meld, type Wind, type BonusTile, WINDS } from '@mahjongkaki/engine';
+import { useDisplay } from '../../lib/display';
+import { type GameState, type GameAction, instantPayments, paymentUnits } from '@mahjongkaki/game';
+import { tileToIndex, type Meld, type Wind, type BonusTile, WINDS, formatCurrency } from '@mahjongkaki/engine';
 import { AnimalArt, FlowerArt } from '../BonusArt';
 import { TileRow } from './TileRow';
 import { TileFace } from './TileFace';
-import { NumbersCard } from './NumbersCard';
 import { haptics, sound } from '../../lib/haptics';
+import { useSoundOn } from '../../lib/sound';
 import { Table3D } from './Table3D';
+import { SeatPlate, CallSplash, type Purse } from './SeatPlate';
+import { PayFlight } from './ChipFlight';
+import { useTableEvents } from './useTableEvents';
+import { FLIGHT_MS } from './table-layout';
 import { turnGuide } from '../../lib/guide';
+import { kakiAt, kakiNames } from '../../lib/kaki';
 import { useImmersive, useLandscape } from '../../lib/immersive';
 import { WallRing, useDealIntro, DiceFace, rollDice, dealtCount, breakSeat, wallUsage, totalTiles } from './Wall';
+import rosewood from '../../assets/rosewood.jpg';
 
 const WIND_CHARS: Record<Wind, string> = { east: '東', south: '南', west: '西', north: '北' };
 const WIND_EN: Record<Wind, string> = { east: 'East', south: 'South', west: 'West', north: 'North' };
 const IVORY = 'linear-gradient(to bottom, #FBF4E4 0%, #F1E7D2 55%, #E4D2AC 100%)';
 
-function bonusName(b: BonusTile): string {
-  if (b.kind === 'flower') return b.flower === 'bamboo_flower' ? 'bamboo' : b.flower === 'chrysanthemum' ? 'chrysanth.' : b.flower;
-  if (b.kind === 'season') return b.season;
-  return b.animal;
+function BonusPicture({ tile, className }: { tile: BonusTile; className: string }) {
+  if (tile.kind === 'animal') return <AnimalArt animal={tile.animal} className={className} />;
+  return <FlowerArt tile={tile.kind === 'flower' ? { kind: 'flower', name: tile.flower } : { kind: 'season', name: tile.season }} className={className} />;
 }
 
 interface GameBoardProps {
@@ -30,11 +35,13 @@ interface GameBoardProps {
   onDeclareKong: (tile: number) => void;
   onTsumo: () => void;
   onQuit: () => void;
-  /** Play the born-home discard settle (suppressed at fast/instant speed). */
-  animateDiscards?: boolean;
-  /** Online: who's in each seat. Without it seats read across/left/right. */
+  /** Instant speed: tiles jump to their places and only your own news is announced. */
+  instant?: boolean;
+  /** What everyone is holding, shown on the name plates. */
+  purse?: Purse;
+  /** Online: who's in each seat. Without it, the three AI regulars. */
   seatNames?: string[];
-  /** Online: overrides the status text at the top right. */
+  /** Online: whose move it is and the clock, in place of the turn guide. */
   statusText?: string;
   /** Online games with friends pass false: the coach is for practice against the AI only. */
   allowCoach?: boolean;
@@ -68,33 +75,9 @@ const ivoryTile = 'relative rounded-[6px] flex items-center justify-center overf
 function sentenceCase(t: string) { return t.charAt(0).toUpperCase() + t.slice(1); }
 
 /** The most recent throw, large, with who threw it in words. */
-function LastThrown({ last, takenBy, who, wind, wallLeft, animCls, compact }: {
+function LastThrown({ last, takenBy, who, wind, wallLeft, animCls }: {
   last: { tile: number; player: number } | null; takenBy: string | null; who: string; wind: string; wallLeft: number; animCls: string;
-  /** Floating over the 3D table: smaller, and no wall count (the table shows it). */
-  compact?: boolean;
 }) {
-  if (compact) {
-    return (
-      <div className="flex items-center gap-2 rounded-lg bg-black/70 px-2 py-1 shadow-lg">
-        {last ? (
-          <>
-            <div key={`${last.player}:${last.tile}:${wallLeft}`} className={animCls}>
-              <div style={{ backgroundImage: IVORY }} className={`${ivoryTile} w-[40px] h-[56px] ring-[3px] ring-amber-400`}>
-                <TileFace index={last.tile} size="md" />
-              </div>
-            </div>
-            <div className="min-w-0 leading-tight">
-              <div className="text-[12px] text-amber-100/70">Just thrown by</div>
-              <div className="text-[14px] font-bold text-amber-50 truncate">{wind} {who}</div>
-              <div className="text-[13px] font-semibold text-amber-200 truncate">{sentenceCase(tileName(last.tile))}</div>
-            </div>
-          </>
-        ) : takenBy ? (
-          <div className="text-[13px] font-semibold text-amber-50 leading-snug">Taken by {takenBy}</div>
-        ) : null}
-      </div>
-    );
-  }
   return (
     <div className="shrink-0 flex items-center gap-3 rounded-lg bg-black/30 px-2.5 py-1 min-h-[80px]">
       {last ? (
@@ -123,11 +106,11 @@ function LastThrown({ last, takenBy, who, wind, wallLeft, animCls, compact }: {
 }
 
 /** One player's row: name, tiles in hand, flowers, their melds (outlined), then everything they have thrown. */
-function PlayerRow({ state, seat, title, short, count, lastIdx }: {
-  state: GameState; seat: number; title: string; short: string; count?: number; lastIdx: number;
+function PlayerRow({ state, seat, title, short, lastIdx }: {
+  state: GameState; seat: number; title: string; short: string; lastIdx: number;
 }) {
   const w = seatWind(seat, state.dealerSeat);
-  const tiles = count ?? state.hands[seat].length;
+  const tiles = state.hands[seat].length;
   const isCurrent = state.currentPlayer === seat;
   const thrown = state.discardLog.map((d, i) => ({ ...d, i })).filter(d => d.player === seat);
   const melds = state.melds[seat];
@@ -167,7 +150,16 @@ function PlayerRow({ state, seat, title, short, count, lastIdx }: {
   );
 }
 
-// Large centre-stage tile used by the draw/discard flash overlays.
+/** A whole tile face at reading-line size: the small face, scaled down so nothing is cut off. */
+function MiniTile({ tile, gold }: { tile: number; gold?: boolean }) {
+  return (
+    <span className={`relative h-[33px] w-[24px] shrink-0 overflow-hidden rounded-[4px] ${gold ? 'ring-2 ring-amber-400' : 'border border-[#C6AE84]'}`} style={{ backgroundImage: IVORY }}>
+      <span className="absolute left-0 top-0 flex h-[48px] w-[36px] origin-top-left scale-[0.66] items-center justify-center"><TileFace index={tile} size="sm" /></span>
+    </span>
+  );
+}
+
+// Large centre-stage tile used by the draw flash.
 function BigTile({ tile, cls }: { tile: number; cls: string }) {
   return (
     <div
@@ -179,140 +171,135 @@ function BigTile({ tile, cls }: { tile: number; cls: string }) {
   );
 }
 
+const iconPath = {
+  quit: 'M6 6l12 12M18 6 6 18',
+  options: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+  sound: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11',
+  muted: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5',
+  fast: 'M5 6l7 6-7 6zM13 6l7 6-7 6z',
+};
+
+function IconButton({ icon, label, onClick, pressed }: { icon: keyof typeof iconPath; label: string; onClick: () => void; pressed?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      aria-pressed={pressed}
+      className={`table-icon ${pressed && icon === 'fast' ? 'bg-amber-400 text-[#2a1a0c]' : 'bg-black/45 text-amber-100'}`}
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-[18px] h-[18px]"><path d={iconPath[icon]} /></svg>
+    </button>
+  );
+}
+
 export function GameBoard({
-  state, availableActions, onDiscard, onDeclareKong, onTsumo, onQuit, animateDiscards = true, seatNames, statusText, allowCoach = true,
+  state, availableActions, onDiscard, onDeclareKong, onTsumo, onQuit, instant = false, purse, seatNames, statusText, allowCoach = true,
   dealIntro = false, onDealDone, fast, onToggleFast, onOptions,
 }: GameBoardProps) {
   useImmersive(true);
   const landscape = useLandscape();
-  // Until they've tried it once, suggest turning the phone for the bigger table.
-  const [seenSideways, setSeenSideways] = useState(() => { try { return localStorage.getItem('mk_seen_landscape') === '1'; } catch { return true; } });
-  useEffect(() => {
-    if (landscape && !seenSideways) {
-      setSeenSideways(true);
-      try { localStorage.setItem('mk_seen_landscape', '1'); } catch { /* ignore */ }
-    }
-  }, [landscape, seenSideways]);
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
-  const [showNumbers, setShowNumbers] = useState(false);
-  const [selectedTileValue, setSelectedTileValue] = useState<number | null>(null);
+  const { coach, drawYourself, table3d, turnGuide: guideOn } = useDisplay();
+  const [noWebgl, setNoWebgl] = useState(false);
+  const in3d = table3d && !noWebgl;
+  const [dice] = useState(rollDice);
+  const soundOn = useSoundOn();
+  const [selected, setSelected] = useState<{ tile: number; idx: number } | null>(null);
 
   const hs = state.humanSeat;
   const isHumanTurn = state.currentPlayer === hs && state.phase === 'discard';
-  const { coach, drawYourself, table3d, turnGuide: guideOn } = useDisplay();
-  const [dice] = useState(rollDice);
+  const names = seatNames ?? kakiNames(hs);
+  const windOf = (seat: number) => seatWind(seat, state.dealerSeat);
+  const seatTitle = (seat: number) => `${names[seat]} (${WIND_EN[windOf(seat)]})`;
+  const seatCalled = (seat: number) => (seat === hs ? 'You' : names[seat]);
 
-  // Draw it yourself: the engine has already drawn your tile; hold it back until you tap the wall.
-  const [awaiting, setAwaiting] = useState<{ tile: number; fromBack: boolean } | null>(null);
+  // Draw it yourself: the engine has already drawn your tile (and replaced any flower). Everything
+  // below shows the table as it was until you tap the wall to take it.
   const kongs = state.melds[hs].filter(m => m.type === 'kong').length;
-  const prevKongs = useRef(kongs);
-  useEffect(() => { if (!isHumanTurn && awaiting) setAwaiting(null); }, [isHumanTurn, awaiting]);
+  // Which draw this is, by value: online, every frame is a fresh copy of the same one.
+  const drawKey = state.lastDraw ? `${state.lastDraw.player}:${state.lastDraw.tile}:${state.wall.length}:${kongs}` : '';
+  const [taken, setTaken] = useState({ draw: drawKey, kongs, flowers: state.flowers[hs].length });
+  const awaiting = allowCoach && drawYourself && isHumanTurn && state.lastDraw?.player === hs && drawKey !== taken.draw ? state.lastDraw : null;
+  const markTaken = () => setTaken({ draw: drawKey, kongs, flowers: state.flowers[hs].length });
+  useEffect(() => { if (!awaiting) markTaken(); }, [awaiting !== null, drawKey, kongs, state.flowers[hs].length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fromBack = kongs > taken.kongs;
+  const newFlowers = awaiting ? state.flowers[hs].length - taken.flowers : 0;
+  const shown = useMemo<GameState>(
+    () => (newFlowers > 0 ? { ...state, flowers: state.flowers.map((f, i) => (i === hs ? f.slice(0, f.length - newFlowers) : f)) as GameState['flowers'] } : state),
+    [state, newFlowers, hs],
+  );
   const canAct = isHumanTurn && !awaiting && !dealIntro;
 
   const tip = useMemo(
-    () => (allowCoach && coach && canAct ? coachDiscard(state.hands[hs], state.melds[hs], state.discardLog) : null),
+    () => (allowCoach && coach && canAct ? coachDiscard(state.hands[hs], state.melds.flat(), state.discardLog) : null),
     // Recompute once per turn, not on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allowCoach, coach, canAct, state.turnCount, state.hands[hs].length],
   );
 
-  const hasFlowers = state.flowers.some(f => f.length > 0);
-  const intro = useDealIntro(dealIntro, state, hasFlowers);
+  const intro = useDealIntro(dealIntro, state, state.flowers.some(f => f.length > 0));
   const usage = wallUsage(state);
 
-  useEffect(() => {
-    setSelectedIdx(null);
-    setSelectedTileValue(null);
-  }, [state.turnCount, state.phase]);
+  useEffect(() => { setSelected(null); }, [state.turnCount, state.phase, kongs, state.hands[hs].length]);
 
-  // Flower pop: fire when the human's flower count grows.
-  const prevFlowers = useRef(state.flowers[hs].length);
-  const popNonce = useRef(0);
-  const [flowerPop, setFlowerPop] = useState<{ tiles: BonusTile[]; nonce: number } | null>(null);
-  const flowerCount = state.flowers[hs].length;
-  useEffect(() => {
-    if (flowerCount > prevFlowers.current) {
-      const added = state.flowers[hs].slice(prevFlowers.current);
-      haptics.flower();
-      popNonce.current += 1;
-      setFlowerPop({ tiles: added, nonce: popNonce.current });
-      prevFlowers.current = flowerCount;
-      const id = setTimeout(() => setFlowerPop(null), 1200);
-      return () => clearTimeout(id);
-    }
-    prevFlowers.current = flowerCount;
-  }, [flowerCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  // --- What just happened: knocks, shouts, flowers, money ---
+  const inPoints = purse?.points ?? true;
+  const base = purse?.base ?? 1;
+  const live = useTableEvents(shown, {
+    hold: dealIntro, quiet: instant, flight: in3d && !instant ? FLIGHT_MS / 1000 : 0, name: seatCalled,
+    amount: units => (inPoints ? `${units * base} ${units * base === 1 ? 'point' : 'points'}` : formatCurrency(units * base)),
+  });
+  const net = useMemo(() => {
+    const out = [...(purse?.totals ?? [0, 0, 0, 0])];
+    if (!dealIntro) for (const p of instantPayments(shown)) paymentUnits(p).forEach((u, i) => { out[i] += u * base; });
+    return out;
+  }, [purse?.totals, base, shown, dealIntro]);
 
-  // Draw flash: big centre reveal of the human's freshly drawn tile before it joins the hand.
-  const drawNonce = useRef(0);
-  const prevDraw = useRef(state.lastDraw);
+  // Deal sounds: tiles washed, walls going up, dice, four tiles at a time.
+  useEffect(() => { if (dealIntro && intro.step === 'build') sound.shuffle(); if (dealIntro && intro.step === 'dice') sound.dice(); }, [dealIntro, intro.step]);
+  useEffect(() => { if (dealIntro && intro.built && intro.built % 9 === 0) sound.stack(); }, [dealIntro, intro.built]);
+  useEffect(() => { if (dealIntro && intro.step === 'deal' && intro.dealt > 0) sound.deal(); }, [dealIntro, intro.step, intro.dealt]);
+
+  // Draw flash: a big look at your new tile before it joins the hand.
+  const flashedDraw = useRef(drawKey);
   const [drawFlash, setDrawFlash] = useState<{ tile: number; nonce: number } | null>(null);
   useEffect(() => {
     const ld = state.lastDraw;
-    if (ld && ld !== prevDraw.current && ld.player === hs) {
-      prevDraw.current = ld;
-      // A kong replacement comes from the back of the wall; a normal draw from the front.
-      const fromBack = kongs > prevKongs.current;
-      prevKongs.current = kongs;
-      if (allowCoach && drawYourself) { setAwaiting({ tile: ld.tile, fromBack }); return; }
-      return showDraw(ld.tile);
-    }
-    prevDraw.current = ld;
-    prevKongs.current = kongs;
-  }, [state.lastDraw, hs]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  function showDraw(tile: number) {
-    drawNonce.current += 1;
-    setDrawFlash({ tile, nonce: drawNonce.current });
+    if (awaiting || drawKey === flashedDraw.current) return;
+    flashedDraw.current = drawKey;
+    if (ld?.player !== hs || instant) return;
+    setDrawFlash(f => ({ tile: ld.tile, nonce: (f?.nonce ?? 0) + 1 }));
     sound.draw();
+  }, [drawKey, awaiting !== null, hs, instant]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!drawFlash) return;
     const id = setTimeout(() => setDrawFlash(null), 820);
     return () => clearTimeout(id);
-  }
+  }, [drawFlash]);
 
   function takeFromWall() {
     if (!awaiting) return;
     haptics.tap();
-    const tile = awaiting.tile;
-    setAwaiting(null);
-    showDraw(tile);
+    markTaken();
   }
 
-  // Discard flash: big centre reveal of any thrown tile before it shrinks to the pool.
-  const discNonce = useRef(0);
+  // The latest throw. Skipped claims leave it in the pool; a claimed one leaves it, and then the
+  // board says who took it instead of showing an older tile as if it were new.
   const prevDiscLen = useRef(state.discardLog.length);
-  const [discardFlash, setDiscardFlash] = useState<{ tile: number; nonce: number } | null>(null);
-  // Set when the latest throw is claimed (it leaves the pool); cleared by the next throw.
   const [lastTaken, setLastTaken] = useState(false);
   useEffect(() => {
     const len = state.discardLog.length;
-    if (len < prevDiscLen.current) setLastTaken(true);
-    if (len > prevDiscLen.current) {
-      setLastTaken(false);
-      const last = state.discardLog[len - 1];
-      discNonce.current += 1;
-      setDiscardFlash({ tile: last.tile, nonce: discNonce.current });
-      if (last.player !== hs) sound.throw(); // human's own throw is sounded by the discard tap
-      prevDiscLen.current = len;
-      const id = setTimeout(() => setDiscardFlash(null), 680);
-      return () => clearTimeout(id);
-    }
+    if (len !== prevDiscLen.current) setLastTaken(len < prevDiscLen.current);
     prevDiscLen.current = len;
-  }, [state.discardLog, hs]);
+  }, [state.discardLog.length]);
+  const lastIdx = state.discardLog.length - 1;
+  const lastEntry = state.discardLog[lastIdx];
+  const liveLast = lastEntry && !lastTaken ? lastEntry : null;
 
   const rightSeat = (hs + 1) % 4;
   const acrossSeat = (hs + 2) % 4;
   const leftSeat = (hs + 3) % 4;
 
-  const kongActions = availableActions.filter(a => a.type === 'declare_kong');
-  const canTsumo = availableActions.some(a => a.type === 'claim' && a.claimType === 'win');
-  const showActions = canAct && (selectedTileValue !== null || kongActions.length > 0 || canTsumo);
-
-  const lastIdx = state.discardLog.length - 1;
-  // The latest throw. Skipped claims leave it in the pool; a claimed one leaves it, and then the
-  // strip says who took it instead of showing an older tile as if it were new.
-  const lastEntry = state.discardLog[lastIdx];
-  const liveLast = lastEntry && !lastTaken ? lastEntry : null;
-  // When the rows overflow, keep the row of whoever just threw in view.
+  // Flat rows: keep the row of whoever just threw in view.
   const rowsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!lastEntry) return;
@@ -325,13 +312,9 @@ export function GameBoard({
       box.scrollTo({ top: Math.max(0, top + row.offsetHeight - box.clientHeight), behavior: reduce ? 'auto' : 'smooth' });
     }
   }, [state.discardLog.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const seatTitle = (seat: number) => {
-    const wind = WIND_EN[seatWind(seat, state.dealerSeat)];
-    if (seat === hs) return `You (${wind})`;
-    const name = seatNames?.[seat];
-    const where = seat === rightSeat ? 'right' : seat === leftSeat ? 'left' : 'across';
-    return name ? `${name} (${wind})` : `${wind} (${where})`;
-  };
+
+  const kongActions = availableActions.filter(a => a.type === 'declare_kong');
+  const canTsumo = availableActions.some(a => a.type === 'claim' && a.claimType === 'win');
   const drawnTile = canAct && state.lastDraw?.player === hs ? state.lastDraw.tile : undefined;
 
   // What your hand shows: during the deal, only the tiles dealt so far; while your draw is
@@ -344,238 +327,213 @@ export function GameBoard({
   }
   const seatCount = (seat: number) => (dealIntro ? dealtCount(intro.dealt, seat, state.dealerSeat) : undefined);
 
-  function handleTileClick(tile: number, idx: number) {
-    if (!canAct) return;
-    if (selectedIdx === idx) {
-      haptics.select();
-      onDiscard(tile);
-      setSelectedIdx(null);
-      setSelectedTileValue(null);
-    } else {
-      haptics.tap();
-      setSelectedIdx(idx);
-      setSelectedTileValue(tile);
-    }
-  }
-
-  // Drag a hand tile up and release to throw (discard) it.
-  function handleThrow(tile: number) {
+  function throwTile(tile: number) {
     if (!canAct) return;
     haptics.select();
     onDiscard(tile);
-    setSelectedIdx(null);
-    setSelectedTileValue(null);
+    setSelected(null);
+  }
+  function handleTileClick(tile: number, idx: number) {
+    if (!canAct) return;
+    if (selected?.idx === idx) { throwTile(tile); return; }
+    haptics.tap();
+    setSelected({ tile, idx });
   }
 
-  const shortName = (seat: number) => (seat === hs ? 'You' : (seatNames?.[seat] ?? WIND_EN[seatWind(seat, state.dealerSeat)]));
-  const guide = guideOn && !dealIntro && !awaiting // the Draw card already says it
-    ? turnGuide(state, { awaiting: Boolean(awaiting), canTsumo: canAct && canTsumo, canKong: canAct && kongActions.length > 0, seatName: s => seatTitle(s) })
-    : null;
-  const status = statusText ?? (dealIntro ? 'Dealing' : isHumanTurn ? (awaiting ? 'Your turn: draw a tile' : 'Your turn') : `${WIND_EN[seatWind(state.currentPlayer, state.dealerSeat)]} is playing…`);
   const wallProps = {
-    front: dealIntro ? (intro.step === 'flowers' ? usage.front : intro.dealt) : awaiting && !awaiting.fromBack ? Math.max(0, usage.front - 1) : undefined,
-    back: dealIntro ? (intro.step === 'flowers' ? usage.back : 0) : awaiting?.fromBack ? Math.max(0, usage.back - 1) : undefined,
+    front: dealIntro ? (intro.step === 'flowers' ? usage.front : intro.dealt) : awaiting && !fromBack ? Math.max(0, usage.front - 1) : undefined,
+    back: dealIntro ? (intro.step === 'flowers' ? usage.back : 0) : awaiting ? Math.max(0, usage.back - newFlowers - (fromBack ? 1 : 0)) : undefined,
     built: dealIntro ? intro.built : undefined,
     showBreak: !dealIntro || intro.step !== 'build',
     glowNext: Boolean(awaiting),
   };
-  const lastThrown = (
-    <LastThrown
-      last={liveLast}
-      takenBy={lastTaken ? seatTitle(state.currentPlayer) : null}
-      who={liveLast ? seatTitle(liveLast.player) : ''}
-      wind={liveLast ? WIND_CHARS[seatWind(liveLast.player, state.dealerSeat)] : ''}
-      wallLeft={state.wall.length + (awaiting ? 1 : 0)}
-      animCls={liveLast && animateDiscards && !table3d ? discDir(liveLast.player, hs) : ''}
-      compact={table3d}
-    />
-  );
-  const guideStrip = guide && (
-    <div className={`pointer-events-none rounded-xl bg-black/70 px-3 py-1.5 leading-snug font-semibold text-amber-50 shadow-lg ${landscape ? 'text-[13px]' : 'text-[14px]'}`} role="status" aria-live="polite">
-      {guide}
-    </div>
-  );
-  const awaitingHint = awaiting && (
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center z-20">
-      <div className="rounded-full bg-black/75 px-3 py-1.5 text-[14px] font-semibold text-amber-100 shadow-lg whitespace-nowrap anim-pop">
-        Tap to draw from the glowing stack
-      </div>
+
+  const splash = (anchors?: { x: number; y: number }[]) =>
+    live.shout && <CallSplash key={live.shout.id} call={live.shout.call} at={anchors?.[live.shout.seat]} />;
+
+  const dealCard = dealIntro && (
+    <div className="absolute inset-0 z-20 flex items-center justify-center p-3" onClick={e => e.stopPropagation()}>
+      <DealCard
+        step={intro.step}
+        state={state}
+        dice={dice}
+        ready={intro.ready}
+        last={intro.last}
+        names={names}
+        onNext={() => { haptics.tap(); if (intro.last) onDealDone?.(); else intro.next(); }}
+        onSkip={() => onDealDone?.()}
+      />
     </div>
   );
 
   // The table itself: 3D (walls, standing hands, throws in front of each player) or the flat rows.
-  const table = table3d ? (
+  const table = in3d ? (
     <div className={`relative h-full ${awaiting ? 'cursor-pointer' : ''}`} onClick={awaiting ? takeFromWall : undefined}>
       <Table3D
-        state={state}
+        state={shown}
         dice={dice}
         {...wallProps}
         handCount={seat => seatCount(seat) ?? state.hands[seat].length}
-        seatName={shortName}
+        seatName={seatCalled}
         lastIdx={liveLast ? lastIdx : -1}
-        showDice={dealIntro && intro.step !== 'build'}
         compact={!landscape}
         hideFlowers={dealIntro && intro.step !== 'flowers'}
-      />
-      {!landscape && awaitingHint}
+        animate={!instant}
+        onFail={() => setNoWebgl(true)}
+      >
+        {splash}
+      </Table3D>
+      {dealCard}
     </div>
   ) : (
-    <div className="flex-1 min-h-0 h-full table-frame">
+    <div className="h-full table-frame">
      <div className="relative isolate h-full felt rounded-[0.85rem] overflow-hidden p-1.5">
-      <div className="felt-medallion -z-10" />
         <div
           className={`relative h-full rounded-xl ${awaiting ? 'cursor-pointer' : ''}`}
           onClick={awaiting ? takeFromWall : undefined}
         >
-         <WallRing state={state} dice={dice} {...wallProps} />
+         <WallRing state={shown} dice={dice} {...wallProps} />
          <div className="absolute inset-3.5 rounded-lg flex flex-col gap-1.5 min-h-0">
-          {dealIntro && intro.step !== 'build' ? (
-            <div className="h-full flex flex-col items-center justify-center gap-1">
-              <div className="flex gap-2"><DiceFace value={dice.a} /><DiceFace value={dice.b} /></div>
-              <div className="text-[15px] font-semibold text-amber-100/90">{dice.a} + {dice.b} = {dice.a + dice.b}</div>
-            </div>
-          ) : (
+          {!dealIntro && (
             <>
-              {lastThrown}
+              <LastThrown
+                last={liveLast}
+                takenBy={lastTaken ? seatTitle(state.currentPlayer) : null}
+                who={liveLast ? seatTitle(liveLast.player) : ''}
+                wind={liveLast ? WIND_CHARS[windOf(liveLast.player)] : ''}
+                wallLeft={state.wall.length + (awaiting ? 1 : 0)}
+                animCls={liveLast && !instant ? discDir(liveLast.player, hs) : ''}
+              />
               <div ref={rowsRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pb-1">
                 {[rightSeat, acrossSeat, leftSeat, hs].map(seat => (
-                  <PlayerRow
-                    key={seat}
-                    state={state}
-                    seat={seat}
-                    title={seatTitle(seat)}
-                    short={shortName(seat)}
-                    count={seatCount(seat)}
-                    lastIdx={lastIdx}
-                  />
+                  <PlayerRow key={seat} state={shown} seat={seat} title={seatTitle(seat)} short={seatCalled(seat)} lastIdx={lastIdx} />
                 ))}
               </div>
             </>
           )}
          </div>
-         {awaitingHint}
         </div>
+        {splash()}
+        {dealCard}
      </div>
     </div>
   );
 
-  const cards = (
+  // --- One line that always says what to do or what just happened ---
+  const strip = (() => {
+    if (dealIntro) return null;
+    if (live.notice) {
+      return (
+        <>
+          {live.notice.tile && <BonusPicture tile={live.notice.tile} className="h-[31px] w-[23px] shrink-0 rounded-[4px]" />}
+          <span className="text-amber-200">{live.notice.text}</span>
+        </>
+      );
+    }
+    if (statusText) return <span>{statusText}</span>;
+    if (awaiting) return <span>Your turn. Tap the glowing stack in the wall to draw a tile.</span>;
+    const urgent = canAct && (canTsumo || kongActions.length > 0);
+    if (tip && !urgent) {
+      return (
+        <>
+          <MiniTile tile={tip.tile} />
+          <span><span className="text-amber-300">Coach: </span>{tip.text}</span>
+        </>
+      );
+    }
+    const line = guideOn && turnGuide(state, { awaiting: false, canTsumo: canAct && canTsumo, canKong: canAct && kongActions.length > 0, seatName: seatCalled });
+    return line ? <span>{line}</span> : null;
+  })();
+
+  const btn = 'h-9 min-w-[72px] px-3.5 rounded-lg text-[14px] font-bold active:scale-95 shadow-lg';
+  const actions = (
     <>
-      {dealIntro && (
-        <DealCard
-          step={intro.step}
-          state={state}
-          dice={dice}
-          ready={intro.ready}
-          last={intro.last}
-          onNext={() => { haptics.tap(); if (intro.last) onDealDone?.(); else intro.next(); }}
-          onSkip={() => onDealDone?.()}
-        />
-      )}
-      {awaiting && (
-        <div className="mb-2 flex items-center gap-2 rounded-xl bg-surface border border-line px-2.5 py-2 anim-pop" role="status">
-          <p className="flex-1 text-[13px] leading-snug text-ink">
-            <span className="font-semibold text-accent">Your turn. </span>
-            Take the next tile from the wall, then throw one.
-          </p>
-          <button onClick={takeFromWall} className="shrink-0 btn-primary h-10 px-3 rounded-lg text-[13px] font-semibold active:scale-95">Draw</button>
-        </div>
-      )}
-      {tip && (
-        <div className="mb-2 flex items-center gap-2 rounded-xl bg-surface border border-line px-2.5 py-2 anim-pop" role="status">
-          <span className="w-7 h-9 shrink-0 rounded-[5px] overflow-hidden border border-[#C6AE84]" style={{ background: '#F6EDDA' }}>
-            <TileFace index={tip.tile} size="sm" />
-          </span>
-          <p className="flex-1 text-[13px] leading-snug text-ink"><span className="font-semibold text-accent">Coach: </span>{tip.text}</p>
-          <button onClick={() => setDisplay('coach', false)} className="shrink-0 text-[12px] text-mute px-1.5 py-1 active:scale-95" aria-label="Turn the coach off">Hide</button>
-        </div>
+      {awaiting && <button onClick={takeFromWall} className={`${btn} btn-primary anim-pop`}>Draw</button>}
+      {canAct && selected && <button onClick={() => throwTile(selected.tile)} className={`${btn} btn-primary anim-pop`}>Throw</button>}
+      {canAct && kongActions.map((a, i) => (
+        <button key={i} onClick={() => { if (a.type === 'declare_kong') { haptics.select(); onDeclareKong(a.tile); } }} className={`${btn} bg-amber-600 text-white`}>Kong</button>
+      ))}
+      {canAct && canTsumo && (
+        <button onClick={() => { haptics.select(); onTsumo(); }} className={`${btn} anim-tsumo bg-red-600 text-white`}>Zimo!</button>
       )}
     </>
+  );
+
+  // The newest throw again beside your hand, so you never have to hunt for it.
+  const lastChip = in3d && !dealIntro && (landscape || !canAct) && // upright, your own turn needs the room
+     (liveLast || lastTaken) && (
+    <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-black/40 py-0.5 pl-1 pr-2">
+      {liveLast ? (
+        <>
+          <MiniTile tile={liveLast.tile} gold />
+          <span className="max-w-[92px] leading-tight">
+            <span className="block truncate text-[11px] text-amber-100/75">{seatCalled(liveLast.player)}</span>
+            <span className="block truncate text-[12px] font-bold text-amber-100">{sentenceCase(tileName(liveLast.tile))}</span>
+          </span>
+        </>
+      ) : <span className="py-2 pl-1 text-[12px] font-semibold text-amber-100">{state.currentPlayer === hs ? 'You took it' : `${names[state.currentPlayer]} took it`}</span>}
+    </div>
+  );
+  const stripRow = (
+    <div className="flex items-center gap-2">
+      {lastChip}
+      <div role="status" aria-live="polite" className={`flex min-w-0 flex-1 items-center gap-2 text-[12.5px] font-semibold leading-[1.25] text-amber-50 ${strip ? 'rounded-lg bg-black/40 px-2 py-0.5' : ''}`}>{strip}</div>
+      <div className="flex shrink-0 gap-1.5">{actions}</div>
+    </div>
   );
 
   const hand = (
     <TileRow
       tiles={myTiles}
       onTileClick={canAct ? handleTileClick : undefined}
-      onThrow={canAct ? handleThrow : undefined}
-      selectedTiles={canAct && selectedIdx !== null ? new Set([selectedIdx]) : undefined}
-      highlightTiles={drawnTile !== undefined ? new Set([drawnTile]) : undefined}
+      onThrow={canAct ? throwTile : undefined}
+      selectedTiles={canAct && selected ? new Set([selected.idx]) : undefined}
       drawnTile={drawnTile}
+      hintTile={tip?.tile}
       nowrap={landscape}
     />
   );
 
-  const actions = showActions && (
-    <div className="anim-pop flex gap-2 justify-center">
-      {selectedTileValue !== null && (
-        <button
-          onClick={() => { haptics.select(); onDiscard(selectedTileValue); setSelectedIdx(null); setSelectedTileValue(null); }}
-          className="flex-1 min-w-0 max-w-[8.5rem] h-11 px-3 btn-primary rounded-lg text-sm font-medium active:scale-95 active:bg-emerald-600"
-        >
-          Discard
-        </button>
-      )}
-      {kongActions.map((a, i) => (
-        <button
-          key={i}
-          onClick={() => { if (a.type === 'declare_kong') { haptics.select(); onDeclareKong(a.tile); } }}
-          className="flex-1 min-w-0 max-w-[8.5rem] h-11 px-3 bg-amber-600 text-white rounded-lg text-sm font-medium active:scale-95 active:bg-amber-500"
-        >
-          Kong
-        </button>
-      ))}
-      {canTsumo && (
-        <button
-          onClick={() => { haptics.select(); onTsumo(); }}
-          className="anim-tsumo flex-1 min-w-0 max-w-[8.5rem] h-11 px-3 bg-red-600 text-white rounded-lg text-sm font-bold shadow-[0_0_18px_rgba(218,90,68,0.5)] active:scale-95 active:bg-red-500"
-        >
-          Tsumo!
-        </button>
-      )}
-    </div>
-  );
-
-  const iconBtn = 'h-9 px-2.5 rounded-lg bg-black/45 border border-amber-400/30 text-amber-100 text-[13px] font-semibold active:scale-95';
   const controls = (
     <>
-      <button onClick={onQuit} aria-label="End match" className={`${iconBtn} w-9 px-0`}>✕</button>
-      {onOptions && <button onClick={() => { haptics.tap(); onOptions(); }} className={iconBtn}>Options</button>}
-      {onToggleFast && (
-        <button onClick={() => { haptics.tap(); onToggleFast(); }} aria-pressed={fast} className={`${iconBtn} ${fast ? 'bg-amber-400 text-[#2a1a0c] border-amber-300' : ''}`}>
-          {fast ? 'Fast ✓' : 'Faster'}
-        </button>
-      )}
-      <button onClick={() => setShowNumbers(true)} aria-label="Chinese numbers 1 to 9" className={iconBtn}>一 = 1</button>
+      <IconButton icon="quit" label="Leave the game" onClick={onQuit} />
+      {onOptions && <IconButton icon="options" label="Options" onClick={() => { haptics.tap(); onOptions(); }} />}
+      <IconButton icon={soundOn ? 'sound' : 'muted'} label="Sound" pressed={soundOn} onClick={() => { sound.setEnabled(!soundOn); sound.tap(); }} />
+      {onToggleFast && <IconButton icon="fast" label="Faster" pressed={Boolean(fast)} onClick={() => { haptics.tap(); onToggleFast(); }} />}
     </>
   );
 
+  const plate = (seat: number, className = '') => (
+    <SeatPlate
+      key={seat}
+      seat={seat}
+      name={seatCalled(seat)}
+      wind={windOf(seat)}
+      dealer={seat === state.dealerSeat}
+      turn={!dealIntro && state.currentPlayer === seat && state.phase !== 'finished'}
+      voice={seatNames ? undefined : kakiAt(seat, hs).voice}
+      mood={live.moods[seat]}
+      net={Math.round(net[seat] * 100) / 100}
+      purse={purse}
+      change={live.pays ? live.pays.units[seat] * base : undefined}
+      className={className}
+    />
+  );
+  const roundInfo = <>{WIND_CHARS[state.prevailingWind]} {WIND_EN[state.prevailingWind]} round · {state.wall.length + (awaiting ? 1 : 0)} left</>;
+
   const overlays = (
     <>
-      {/* Flower pop — the hero moment */}
-      {flowerPop && (
-        <div key={flowerPop.nonce} className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
-          <div className="relative flex items-center justify-center">
-            <div
-              className="anim-bloom absolute w-24 h-24 rounded-full"
-              style={{ background: 'radial-gradient(circle, rgba(201,162,75,0.55), transparent 65%)' }}
-            />
-            <div className="relative flex gap-2">
-              {flowerPop.tiles.map((b, i) => (
-                <div
-                  key={i}
-                  className="anim-flower relative overflow-hidden tile-sheen w-14 h-[72px] rounded-lg border-2 border-amber-400 shadow-tile-up flex flex-col items-center justify-center"
-                  style={{ backgroundImage: IVORY, animationDelay: `${i * 90}ms` }}
-                >
-                  {b.kind === 'animal' ? <AnimalArt animal={b.animal} className="w-full h-[52px]" />
-                    : b.kind === 'flower' ? <FlowerArt tile={{ kind: 'flower', name: b.flower }} className="w-full h-[52px]" />
-                    : <FlowerArt tile={{ kind: 'season', name: b.season }} className="w-full h-[52px]" />}
-                  <span className="text-[10px] text-amber-700/70 mt-0.5">{bonusName(b)}</span>
-                </div>
-              ))}
-            </div>
-            <div className="absolute -bottom-7 text-amber-300 text-xs font-semibold whitespace-nowrap drop-shadow">
-              +{flowerPop.tiles.length} flower · draw again
-            </div>
+      {live.pays && <PayFlight moves={live.pays.moves} />}
+      {/* Your own flower: the hero moment. The strip says what it is worth. */}
+      {live.myBonus && (
+        <div key={live.myBonus.id} aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+          <div className="anim-bloom absolute w-40 h-40 rounded-full" style={{ background: 'radial-gradient(circle, rgba(201,162,75,0.55), transparent 65%)' }} />
+          <div className="relative flex gap-2">
+            {live.myBonus.tiles.map((b, i) => (
+              <div key={i} className="anim-flower relative overflow-hidden tile-sheen w-[72px] h-[100px] rounded-lg border-2 border-amber-400 shadow-tile-up p-1" style={{ backgroundImage: IVORY, animationDelay: `${i * 90}ms` }}>
+                <BonusPicture tile={b} className="w-full h-full" />
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -584,38 +542,29 @@ export function GameBoard({
           <BigTile tile={drawFlash.tile} cls="anim-drawbig" />
         </div>
       )}
-      {discardFlash && (
-        <div key={`disc${discardFlash.nonce}`} className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
-          <BigTile tile={discardFlash.tile} cls="anim-discardbig" />
-        </div>
-      )}
-      {showNumbers && <NumbersCard onClose={() => setShowNumbers(false)} />}
     </>
   );
 
-  const bg = { background: 'radial-gradient(130% 100% at 50% 22%, #34160c, #190a06)' };
+  const wood = { background: `linear-gradient(rgba(20,8,4,0.35), rgba(20,8,4,0.6)), url(${rosewood}) center / 320px` };
 
-  // Sideways phone: the table fills the screen, the hand runs along the bottom, everything else floats.
+  // Sideways phone: the table fills the screen, the hand runs along the bottom rail.
   if (landscape) {
     return (
-      <div className="relative h-full overflow-hidden" style={{ ...bg, paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)' }}>
-        <div className="absolute inset-x-0 top-0" style={{ bottom: 84 }}>{table}</div>
-        <div className="absolute left-2 top-2 z-20 flex gap-1.5" style={{ marginLeft: 'env(safe-area-inset-left)' }}>{controls}</div>
-        <div className="absolute right-2 top-2 z-20 text-right" style={{ marginRight: 'env(safe-area-inset-right)' }}>
-          <span className={`inline-block rounded-lg bg-black/45 px-2 py-1 text-[13px] font-semibold ${isHumanTurn ? 'text-emerald-300' : 'text-amber-100/80'}`}>{status}</span>
+      <div className="relative h-full overflow-hidden" style={wood}>
+        <div className={`absolute inset-x-0 bottom-[112px] ${in3d ? 'top-0' : 'top-12 px-2'}`}>{table}</div>
+        <div className="absolute inset-x-0 top-1 z-20 flex items-start justify-between safe-x pointer-events-none [&>*]:pointer-events-auto">
+          <div className="flex items-center gap-1.5">{plate(leftSeat)}<div className="flex gap-1">{controls}</div></div>
+          <div className="flex items-center gap-1.5">{plate(acrossSeat)}{plate(rightSeat)}</div>
         </div>
-        {table3d && (liveLast || lastTaken) && !dealIntro && (
-          <div className="absolute left-2 top-14 z-20 w-[190px]">{lastThrown}</div>
-        )}
-        {(dealIntro || awaiting || tip || guideStrip) && (
-          <div className="absolute right-2 top-12 z-20 w-[min(220px,28vw)] max-h-[64%] overflow-y-auto" style={{ marginRight: 'env(safe-area-inset-right)' }}>
-            {guideStrip && <div className="mb-2">{guideStrip}</div>}
-            {cards}
+        {in3d && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-[114px] z-10 flex items-end justify-between safe-x">
+            {plate(hs)}
+            <span className="rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-amber-100">{roundInfo}</span>
           </div>
         )}
-        {showActions && <div className="absolute right-2 z-30 w-[190px]" style={{ bottom: 90, marginRight: 'env(safe-area-inset-right)' }}>{actions}</div>}
-        <div className={`absolute inset-x-0 bottom-0 z-20 h-[84px] flex items-end justify-center px-2 pb-1.5 ${isHumanTurn ? 'glow-turn' : ''}`}>
-          <div className="min-w-0">{hand}</div>
+        <div className="absolute inset-x-0 bottom-[75px] z-30 safe-x">{stripRow}</div>
+        <div className="table-rail absolute inset-x-0 bottom-0 z-20 h-[112px] flex items-end justify-center px-2 pb-1 pointer-events-none">
+          <div className="min-w-0 pointer-events-auto">{hand}</div>
         </div>
         {overlays}
       </div>
@@ -623,57 +572,29 @@ export function GameBoard({
   }
 
   return (
-    <div className="relative flex flex-col h-full" style={bg}>
-      {/* Status bar */}
-      <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 bg-black/30 border-b border-amber-400/10 text-xs text-amber-100/70 backdrop-blur">
+    <div className="relative flex flex-col h-full" style={{ ...wood, paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className="flex items-center justify-between gap-2 px-2 pt-1.5">
         <div className="flex gap-1.5">{controls}</div>
-        <span className={`text-right leading-tight ${isHumanTurn ? 'text-emerald-300 font-bold' : 'text-amber-100/70'}`}>{status}</span>
+        <span className="text-[12px] font-semibold text-amber-100/85">{roundInfo}</span>
       </div>
-
-      <div className="relative flex-1 min-h-0 mx-1 mt-1 mb-1">
-        {table}
-        {table3d && (liveLast || lastTaken) && !dealIntro && (
-          <div className="pointer-events-none absolute left-1 top-1 z-10 w-[176px]">{lastThrown}</div>
-        )}
-        {table3d && !seenSideways && (
-          <div className="pointer-events-none absolute right-1 bottom-1 z-10 rounded-full bg-black/60 px-2.5 py-1 text-[12px] font-semibold text-amber-100">
-            ⟳ Turn your phone sideways for a bigger table
-          </div>
-        )}
-      </div>
-
-      {/* Player area */}
-      <div className={`border-t border-slate-700/50 bg-slate-900/50 px-2 pt-2 pb-2 backdrop-blur transition-shadow duration-500 ${isHumanTurn ? 'glow-turn' : ''}`}>
-        <div className="flex items-center gap-2 mb-1.5 min-h-[20px]">
-          <span className="text-xs font-bold text-emerald-400">{WIND_CHARS[seatWind(hs, state.dealerSeat)]} You, {WIND_EN[seatWind(hs, state.dealerSeat)]}{state.dealerSeat === hs ? ' · dealer' : ''}</span>
-          {flowerCount > 0 && (
-            <span key={flowerPop?.nonce ?? 'f'} className={`text-[12px] text-amber-400 inline-block ${flowerPop ? 'anim-badge' : ''}`}>
-              ✿ {flowerCount}
-            </span>
-          )}
-          {state.melds[hs].length > 0 && (
-            <div className="flex">
-              <TileRow tiles={state.melds[hs].flatMap(meldToIndices)} size="sm" sortTiles={false} animateEntrance={false} />
-            </div>
-          )}
-        </div>
-        {guideStrip && <div className="mb-2">{guideStrip}</div>}
-        {cards}
-        {hand}
-        {/* Reserved 44px row: buttons appear inside it, so selecting a tile never shifts the hand */}
-        <div className="mt-2 h-11">{actions}</div>
+      <div className="grid grid-cols-4 gap-1 px-1 py-1.5">{[leftSeat, acrossSeat, rightSeat, hs].map(s => plate(s, 'seat-plate-tall'))}</div>
+      <div className="relative flex-1 min-h-0">{table}</div>
+      <div className="table-rail px-1.5 pt-1.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 0.5rem)' }}>
+        <div className="min-h-[44px] mb-1.5 flex flex-col justify-center">{stripRow}</div>
+        <div className="flex justify-center min-h-[140px] items-end">{hand}</div>
       </div>
       {overlays}
     </div>
   );
 }
 
-function DealCard({ step, state, dice, ready, last, onNext, onSkip }: {
+function DealCard({ step, state, dice, ready, last, names, onNext, onSkip }: {
   step: ReturnType<typeof useDealIntro>['step'];
   state: GameState;
   dice: { a: number; b: number };
   ready: boolean;
   last: boolean;
+  names: string[];
   onNext: () => void;
   onSkip: () => void;
 }) {
@@ -691,7 +612,7 @@ function DealCard({ step, state, dice, ready, last, onNext, onSkip }: {
     },
     dice: {
       title: 'Rolling the dice',
-      body: `${dealerIsYou ? 'You are the dealer and roll' : 'The dealer rolls'} ${dice.a} and ${dice.b}, so ${d}. Count ${d} players round the table, starting with the dealer as 1. That picks ${where}. Count ${d} stacks in from its right-hand end and split the wall there.`,
+      body: `${dealerIsYou ? 'You are the dealer and roll' : `${names[state.dealerSeat]} is the dealer and rolls`} ${dice.a} and ${dice.b}, so ${d}. Count ${d} players round the table, starting with the dealer as 1. That picks ${where}. Count ${d} stacks in from its right-hand end and split the wall there.`,
     },
     deal: {
       title: 'Dealing',
@@ -703,8 +624,9 @@ function DealCard({ step, state, dice, ready, last, onNext, onSkip }: {
     },
   };
   return (
-    <div className="mb-2 rounded-xl bg-surface border border-line px-3 py-2 anim-pop" role="status" aria-live="polite">
-      <p className="text-[12.5px] leading-snug text-ink"><span className="font-semibold text-accent">{copy[step].title}. </span>{copy[step].body}</p>
+    <div className="w-full max-w-[430px] rounded-xl bg-surface border border-line px-3 py-2 shadow-2xl anim-pop" role="status" aria-live="polite">
+      {step === 'dice' && <div className="mb-1.5 flex justify-center gap-3"><DiceFace value={dice.a} /><DiceFace value={dice.b} /></div>}
+      <p className="text-[13px] leading-snug text-ink"><span className="font-semibold text-accent">{copy[step].title}. </span>{copy[step].body}</p>
       <div className="mt-1.5 flex gap-2">
         <button onClick={onSkip} className="h-9 px-3 rounded-lg text-[13px] text-mute active:scale-95">Skip</button>
         <button

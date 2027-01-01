@@ -20,6 +20,7 @@ export interface Stage {
   readonly canvas: HTMLCanvasElement;
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
+  readonly renderer: WebGLRenderer;
   /** Renders one frame (no loop). */
   render(): void;
   dispose(): void;
@@ -32,6 +33,8 @@ interface StageOptions {
   target: [number, number, number];
   /** World-space box (width x height) that must stay fully in frame at any aspect. */
   fit: [number, number];
+  /** Places the camera itself on every resize, instead of `direction`/`target`/`fit`. */
+  place?: (camera: PerspectiveCamera, w: number, h: number) => void;
   /** Fraction of the room-environment light applied to PBR materials. */
   envIntensity: number;
   /** Fired once if the GL context is lost; the stage is unusable afterwards. */
@@ -72,6 +75,7 @@ export function createStage(container: HTMLElement, o: StageOptions): Stage {
     const w = Math.max(container.clientWidth, 1);
     const h = Math.max(container.clientHeight, 1);
     renderer.setSize(w, h, false);
+    if (o.place) { o.place(camera, w, h); return; }
     camera.aspect = w / h;
     const half = Math.tan((o.fov * Math.PI) / 360);
     const dist = Math.max(o.fit[1] / (2 * half), o.fit[0] / (2 * half * camera.aspect));
@@ -111,7 +115,7 @@ export function createStage(container: HTMLElement, o: StageOptions): Stage {
     canvas.remove();
   };
 
-  return { canvas, scene, camera, render, dispose };
+  return { canvas, scene, camera, renderer, render, dispose };
 }
 
 function disposeMaterial(mat: Material): void {

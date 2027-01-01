@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { type AiProfile, ALL_PROFILES } from '@mahjongkaki/ai';
-import { STAKE_PRESETS } from '@mahjongkaki/engine';
+import { STAKE_PRESETS, formatCurrency } from '@mahjongkaki/engine';
 import { haptics } from '../../lib/haptics';
 import { useDisplay } from '../../lib/display';
 import { VideoIntro, CLIPS } from '../../learn/VideoIntro';
 import { GameOptions } from './GameOptions';
+import { purseStart } from './SeatPlate';
 
 export type SpeedSetting = 'slow' | 'normal' | 'fast' | 'instant';
 
@@ -18,9 +19,11 @@ export interface MatchConfig {
 interface GameSetupProps {
   onStart: (config: MatchConfig) => void;
   onOnline: () => void;
+  /** A hand is waiting: offer to go back to it. */
+  onResume?: () => void;
 }
 
-export function GameSetup({ onStart, onOnline }: GameSetupProps) {
+export function GameSetup({ onStart, onOnline, onResume }: GameSetupProps) {
   const { money, coach } = useDisplay();
   const [difficulty, setDifficulty] = useState<AiProfile['difficulty']>('easy');
   const [speed, setSpeed] = useState<SpeedSetting>('normal');
@@ -43,10 +46,14 @@ export function GameSetup({ onStart, onOnline }: GameSetupProps) {
       <div>
         <h1 className="font-display text-[28px] leading-tight text-ink">Play a game</h1>
         <p className="text-mute mt-1">
-          You against three AI players, scored in {money ? 'cents' : 'points'}.
-          {coach ? ' The coach suggests a throw on each turn; tap Hide to play on your own.' : ' The coach is off; turn it on in Settings.'}
+          You against Uncle Hock, Auntie Lan and Ah Tan, {money ? `with ${formatCurrency(purseStart(STAKE_PRESETS[stakeIndex].base))} of pretend money each` : 'scored in points'}.
+          {coach ? ' The coach suggests a throw on each turn.' : ' The coach is off; turn it on below.'}
         </p>
       </div>
+
+      {onResume && (
+        <button type="button" onClick={() => { haptics.select(); onResume(); }} className="btn-primary w-full h-14 text-[17px] rounded-xl">Back to your hand</button>
+      )}
 
       {hasIntro && (
         <button
@@ -109,7 +116,7 @@ export function GameSetup({ onStart, onOnline }: GameSetupProps) {
 
           {money && (
             <section className="card p-4">
-              <h3 className="section-title mb-3">Stake</h3>
+              <h3 className="section-title mb-3">Pretend money per tai</h3>
               <div className="grid grid-cols-3 gap-2">
                 {STAKE_PRESETS.map((s, i) => (
                   <button key={s.label} type="button"

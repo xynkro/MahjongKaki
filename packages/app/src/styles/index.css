@@ -425,20 +425,74 @@
   * { animation: none !important; }
 }
 
-/* Sideways phone during a game: the table gets the whole screen. */
-@media (orientation: landscape) and (max-height: 540px) {
-  [data-immersive='1'] .app-shell-header,
-  [data-immersive='1'] .app-shell-nav { display: none; }
+/* During a game the table gets the whole screen; the way out is the ✕ on the table. */
+[data-immersive='1'] .app-shell-header,
+[data-immersive='1'] .app-shell-nav { display: none; }
+
+/* Call / skip panel: floats just above your hand, never over it. */
+.claim-sheet {
+  position: fixed; left: 0; right: 0; margin: 0 auto; z-index: 45; width: min(460px, 96vw);
+  bottom: calc(env(safe-area-inset-bottom) + 154px); display: grid; gap: 8px;
+  border: 1px solid rgba(244, 199, 106, 0.5); border-radius: 16px; padding: 8px 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
 }
-/* 3D table: the seat whose turn it is, and the latest throw. */
-.table-turn { box-shadow: 0 0 0 3px rgba(244, 199, 106, 0.45), 0 0 18px rgba(244, 199, 106, 0.6); }
-.table-last { box-shadow: 0 0 14px rgba(244, 199, 106, 0.9); }
-/* Sideways phone: the call/skip panel floats just above the hand (never over it) instead of squeezing the table. */
 @media (orientation: landscape) and (max-height: 540px) {
-  .claim-sheet { position: fixed; left: 0; right: 0; margin: 0 auto; bottom: 92px; max-height: calc(100% - 140px); overflow-y: auto; width: min(620px, 92vw); border: 1px solid var(--line); border-radius: 16px; z-index: 45; padding: 10px 12px; }
+  /* One slim bar where the strip was, so the throws stay in view. */
+  .claim-sheet { bottom: 74px; width: min(760px, calc(100vw - 2 * env(safe-area-inset-left) - 12px)); grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 5px 8px; }
+  .table-host { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+}
+.safe-x { padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+
+/* The rail your hand stands on: a lit gold edge where it meets the felt. */
+.table-rail { box-shadow: inset 0 1px 0 rgba(255, 214, 140, 0.5), inset 0 3px 8px rgba(0, 0, 0, 0.45); }
+
+/* 32px to look at, 44px to press. */
+.table-icon { position: relative; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; border: 1px solid rgba(244, 199, 106, 0.3); }
+.table-icon::after { content: ''; position: absolute; inset: -6px; }
+.table-icon:active { transform: scale(0.94); }
+
+/* Name plates: face, wind, what they hold. */
+.seat-plate {
+  position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; height: 40px; padding: 2px 8px 2px 2px;
+  border-radius: 20px; background: linear-gradient(rgba(44, 20, 12, 0.94), rgba(22, 9, 5, 0.94));
+  box-shadow: inset 0 0 0 1px rgba(244, 199, 106, 0.35), 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.seat-plate-tall { height: 66px; flex-direction: column; gap: 1px; padding: 2px 2px 3px; border-radius: 12px; text-align: center; }
+.seat-plate-tall > div:last-of-type { width: 100%; }
+.seat-plate-tall > div:last-of-type > div { justify-content: center; }
+.seat-plate-tall .seat-face { width: 30px; height: 30px; }
+/* No room for two amounts upright: what they hold turns green when up, red when down. */
+.seat-plate-tall .seat-net { display: none; }
+.seat-plate-tall .seat-up { color: #7fe0ae; }
+.seat-plate-tall .seat-down { color: #f7a79b; }
+.seat-plate-on { box-shadow: inset 0 0 0 2px #f4c76a, 0 0 16px rgba(244, 199, 106, 0.65); }
+.seat-face {
+  flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+  background: #5b2a1c; background-size: 330% auto; box-shadow: inset 0 0 0 1.5px rgba(244, 199, 106, 0.7);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.seat-face-shout { transform: scale(1.35); z-index: 1; }
+.seat-change {
+  position: absolute; left: 50%; top: 100%; transform: translate(-50%, 2px); z-index: 5; white-space: nowrap;
+  border-radius: 999px; padding: 2px 9px; font-size: 13px; font-weight: 800; color: #fff; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  animation: seatChange 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes seatChange { from { transform: translate(-50%, -14px) scale(0.5); } }
+
+/* A call, beside the player who made it. */
+.call-splash { position: absolute; z-index: 25; transform: translate(-50%, -50%); pointer-events: none; display: flex; align-items: center; gap: 6px; animation: callIn 1.3s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.call-zh, .call-en { font-weight: 900; line-height: 1; color: #ffe9b0; -webkit-text-stroke: 5px #7a1410; paint-order: stroke fill; text-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); }
+.call-zh { font-size: 52px; }
+.call-en { font-size: 26px; font-style: italic; }
+.call-splash-big .call-zh { font-size: 92px; }
+.call-splash-big .call-en { font-size: 44px; }
+@keyframes callIn {
+  0% { transform: translate(-50%, -50%) scale(2.2) rotate(-7deg); opacity: 0; }
+  14% { transform: translate(-50%, -50%) scale(0.94) rotate(-4deg); opacity: 1; }
+  22%, 78% { transform: translate(-50%, -50%) scale(1) rotate(-4deg); opacity: 1; }
+  100% { transform: translate(-50%, -62%) scale(1) rotate(-4deg); opacity: 0; }
 }
 /* 3D table: the stack you draw from next, pulsing gold. */
-.wall-next-3d { animation: wallNext3d 0.9s ease-in-out infinite; }
+.wall-next-3d { width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 5px; animation: wallNext3d 0.9s ease-in-out infinite; }
 @keyframes wallNext3d {
   0%, 100% { background: #3f8f66; box-shadow: 0 0 0 3px #f4c76a, 0 0 16px 4px rgba(244, 199, 106, 0.8); }
   50% { background: #6cbf91; box-shadow: 0 0 0 5px #ffe08a, 0 0 30px 10px rgba(255, 211, 106, 0.9); }

@@ -15,6 +15,7 @@ import { ClaimOverlay } from './ClaimOverlay';
 import { GameOptions } from './GameOptions';
 import { coachClaim } from '../../lib/coach';
 import { useDisplay } from '../../lib/display';
+import { kakiNames } from '../../lib/kaki';
 import { RoundResult } from './RoundResult';
 import { STAKE_PRESETS } from '@mahjongkaki/engine';
 import { Scoreboard, points } from './Scoreboard';
@@ -64,10 +65,11 @@ export function PlayTab() {
   });
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function persistSave(gs: GameState, m: MatchState) {
+  /** `deltas` marks a finished hand: the match has already moved on, and only the result is left to show. */
+  async function persistSave(gs: GameState, m: MatchState, deltas?: number[]) {
     try {
       const payload = {
-        state: JSON.stringify({ game: gs, match: m }),
+        state: JSON.stringify({ game: gs, match: m, deltas }),
         difficulty: m.difficulty, speed: m.speed, isActive: 1 as const, updatedAt: Date.now(),
       };
       if (saveIdRef.current != null) {
@@ -106,6 +108,12 @@ export function PlayTab() {
             setMatch(m);
             setGameState(gs);
             setView('playing');
+          } else if (gs && m && gs.phase === 'finished' && Array.isArray(parsed.deltas)) {
+            saveIdRef.current = save.id ?? null;
+            setMatch(m);
+            setGameState(gs);
+            setDeltas(parsed.deltas);
+            setView('result');
           } else if (save.id != null) {
             await db.gameSaves.delete(save.id); // old/finished/corrupt
           }
@@ -158,12 +166,18 @@ export function PlayTab() {
     if (timerRef.current) clearTimeout(timerRef.current);
 
     if (gameState.phase === 'finished') {
-      void endSave();
       const d = handDeltas(gameState, match.stakeIndex);
-      setDeltas(d);
-      setMatch(advanceMatch(match, d, gameState.winner));
-      setView('result');
-      return;
+      const next = advanceMatch(match, d, gameState.winner);
+      // Saved straight away, so closing the app on the result never loses the match.
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      void persistSave(gameState, next, d);
+      // Let the winning call land on the table before the scores come up.
+      timerRef.current = setTimeout(() => {
+        setDeltas(d);
+        setMatch(next);
+        setView('result');
+      }, match.speed === 'instant' ? 0 : 1500);
+      return () => { if (timerRef.current) clearTimeout(timerRef.current); };
     }
 
     const isHumanTurn = gameState.currentPlayer === gameState.humanSeat;
@@ -238,6 +252,13 @@ export function PlayTab() {
     void persistSave(gs, match);
   }
 
+  /** Step away with the hand saved; Play offers it again. */
+  function pauseGame() {
+    flushSave();
+    setConfirmEnd(false);
+    setView('setup');
+  }
+
   function endMatch() {
     void endSave();
     setConfirmEnd(false);
@@ -265,8 +286,12 @@ export function PlayTab() {
   }
 
   if (view === 'setup' || !match) {
-    return <div className="px-4 pt-4"><GameSetup onStart={handleStart} onOnline={() => setView('online')} /></div>;
+    const paused = match && gameState;
+    return <div className="px-4 pt-4"><GameSetup onStart={handleStart} onOnline={() => setView('online')} onResume={paused ? () => setView('playing') : undefined} /></div>;
   }
+
+  const names = kakiNames(match.humanSeat);
+  const stakeBase = match.stakeIndex < 0 ? 1 : STAKE_PRESETS[match.stakeIndex].base;
 
   if (view === 'matchover') {
     const top = Math.max(...match.totals);
@@ -280,7 +305,7 @@ export function PlayTab() {
           <p className="text-slate-400 text-xs">{match.handNo - 1} hands played</p>
         </section>
         <div className="anim-rise" style={{ animationDelay: '80ms' }}>
-          <Scoreboard match={match} amount={match.stakeIndex < 0 ? points : undefined} />
+          <Scoreboard match={match} amount={match.stakeIndex < 0 ? points : undefined} names={names} stakeBase={stakeBase} />
         </div>
         <button
           onClick={newMatchSetup}
@@ -301,7 +326,8 @@ export function PlayTab() {
           match={match}
           deltas={deltas ?? [0, 0, 0, 0]}
           amount={match.stakeIndex < 0 ? points : undefined}
-          stakeBase={match.stakeIndex < 0 ? 1 : STAKE_PRESETS[match.stakeIndex].base}
+          stakeBase={stakeBase}
+          names={names}
           onNextHand={nextHand}
           onEndMatch={endMatch}
         />
@@ -330,7 +356,8 @@ export function PlayTab() {
           onDeclareKong={handleDeclareKong}
           onTsumo={handleTsumo}
           onQuit={() => setConfirmEnd(true)}
-          animateDiscards={speedMs >= 1000}
+          instant={match.speed === 'instant'}
+          purse={{ totals: match.totals, base: stakeBase, points: match.stakeIndex < 0 }}
           dealIntro={dealing}
           onDealDone={() => setDealing(false)}
           fast={fast}
@@ -363,8 +390,9 @@ export function PlayTab() {
       {confirmEnd && (
         <div className="app-full z-50 flex items-center justify-center p-5 bg-black/75 backdrop-blur-sm">
           <div role="dialog" aria-modal="true" aria-labelledby="end-match-title" className="card anim-pop w-full max-w-sm p-6 text-center space-y-4">
-            <h2 id="end-match-title" className="font-display text-2xl text-slate-100">End this match?</h2>
-            <p className="text-sm text-slate-300">The hand in progress will be lost.</p>
+            <h2 id="end-match-title" className="font-display text-2xl text-slate-100">Leave the table?</h2>
+            <p className="text-sm text-slate-300">Save it to pick up this hand later, or end the match and see the totals. Ending loses the hand in progress.</p>
+            <button type="button" onClick={pauseGame} className="w-full min-h-[44px] btn-primary rounded-xl text-sm font-semibold">Save and leave</button>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"

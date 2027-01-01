@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { instantPayments, handNet, type GameState } from '../src/index.js';
+import { instantPayments, paymentUnits, handNet, createWallTiles, dealInitial, type GameState } from '../src/index.js';
 import { DEFAULT_RULES, mergeRules, animal, flower, season, kong, suit, type BonusTile, type Meld } from '@mahjongkaki/engine';
 
 const STAKE = { label: 'Points', base: 1, doubled: 2 };
@@ -29,11 +29,42 @@ describe('instant payments', () => {
     expect(handNet(s, STAKE)).toEqual([-8, 24, -8, -8]);
   });
 
-  it('pays the seat flower pair only for your own seat (South is seat 1 with dealer 0)', () => {
-    const south = state([[], [flower('orchid'), season('summer')], [], []]);
-    expect(instantPayments(south)).toEqual([{ seat: 1, reason: 'Both your seat flowers', units: 2 }]);
-    const wrongSeat = state([[flower('orchid'), season('summer')], [], [], []]);
-    expect(instantPayments(wrongSeat)).toEqual([]);
+  it('your own flower pair: everyone pays; someone else’s pair: only they pay', () => {
+    const own = state([[], [flower('orchid'), season('summer')], [], []]); // South is seat 1 with dealer 0
+    expect(instantPayments(own)).toEqual([{ seat: 1, reason: 'Own flower pair', units: 2 }]);
+    expect(handNet(own, STAKE)).toEqual([-2, 6, -2, -2]);
+    const theirs = state([[flower('orchid'), season('summer')], [], [], []]);
+    expect(instantPayments(theirs)).toEqual([{ seat: 0, reason: 'Flower pair', units: 2, from: 1 }]);
+    expect(handNet(theirs, STAKE)).toEqual([2, -2, 0, 0]);
+  });
+
+  it('the owner of a flower moves with the dealer', () => {
+    const s = { ...state([[flower('orchid'), season('summer')], [], [], []]), dealerSeat: 3 } as GameState;
+    expect(instantPayments(s)).toEqual([{ seat: 0, reason: 'Own flower pair', units: 2 }]);
+  });
+
+  it('a pair in the hand as dealt pays double; finished by a replacement or a later draw, single', () => {
+    const s = state([[animal('cat'), animal('rat')], [], [], []]);
+    expect(instantPayments({ ...s, openingBonus: [2, 0, 0, 0] })[0].units).toBe(4);
+    expect(instantPayments({ ...s, openingBonus: [1, 0, 0, 0] })[0].units).toBe(2);
+  });
+
+  it('every payment balances to zero, even with all eight flowers and four animals in one hand', () => {
+    const all = [flower('plum'), flower('orchid'), flower('chrysanthemum'), flower('bamboo_flower'), season('spring'),
+      season('summer'), season('autumn'), season('winter'), animal('cat'), animal('rat'), animal('rooster'), animal('centipede')];
+    const s = state([[], [], all, []]);
+    expect(instantPayments(s)).toHaveLength(9); // 2 bites, 4 flower pairs, 3 full sets
+    for (const p of instantPayments(s)) expect(paymentUnits(p).reduce((a, b) => a + b)).toBe(0);
+  });
+
+  it('the deal marks which flowers were there before any replacement', () => {
+    const wall = createWallTiles();
+    const bonus = wall.filter(t => t.isBonus), plain = wall.filter(t => !t.isBonus);
+    // Dealer's first tile is a flower, and so is the first spare at the back, which replaces it.
+    const spares = plain.slice(131);
+    const d = dealInitial([bonus[0], ...plain.slice(0, 131), bonus[1], ...spares, ...bonus.slice(2)], 0);
+    expect(d.hands[0].bonusTiles).toHaveLength(2);
+    expect(d.hands[0].opening).toBe(1);
   });
 
   it('pays kongs: exposed 2, concealed 4', () => {

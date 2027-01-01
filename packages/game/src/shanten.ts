@@ -88,14 +88,10 @@ function regularShantenSearch(
       counts[i + 2]++;
     }
 
+    // Or leave it unused and look at the rest of the hand
+    regularShantenSearch(counts, melds, partials, hasPair, i + 1);
     break;
   }
-}
-
-function regularShanten(counts: number[]): number {
-  bestShanten = 8;
-  regularShantenSearch(counts, 0, 0, false, 0);
-  return bestShanten;
 }
 
 function sevenPairsShanten(counts: number[]): number {
@@ -122,17 +118,13 @@ function thirteenOrphansShanten(counts: number[]): number {
   return 13 - kinds - (hasPair ? 1 : 0);
 }
 
+/** Tiles away from ready (0 = ready, -1 = complete). Every three tiles short of a full hand is a set
+ *  already shown on the table, so pass the concealed tiles only. */
 export function shanten(tiles: number[]): number {
   const counts = tileCounts(tiles);
+  let best = shantenWithMelds(tiles, Math.max(0, Math.floor((14 - tiles.length) / 3)));
 
-  let best = regularShanten([...counts]);
-
-  if (tiles.length === 13) {
-    best = Math.min(best, sevenPairsShanten(counts));
-    best = Math.min(best, thirteenOrphansShanten(counts));
-  }
-
-  if (tiles.length === 14) {
+  if (tiles.length === 13 || tiles.length === 14) {
     best = Math.min(best, sevenPairsShanten(counts));
     best = Math.min(best, thirteenOrphansShanten(counts));
   }

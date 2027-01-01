@@ -50,6 +50,8 @@ export function shuffleWall(tiles: WallTile[]): WallTile[] {
 export interface DealtHand {
   hand: number[];
   bonusTiles: BonusTile[];
+  /** Bonus tiles in the hand as dealt, before any replacement was drawn. They come first in bonusTiles. */
+  opening: number;
 }
 
 export interface DealResult {
@@ -61,10 +63,10 @@ export interface DealResult {
 export function dealInitial(shuffledWall: WallTile[], dealerSeat: number): DealResult {
   const wall = [...shuffledWall];
   const hands: DealtHand[] = [
-    { hand: [], bonusTiles: [] },
-    { hand: [], bonusTiles: [] },
-    { hand: [], bonusTiles: [] },
-    { hand: [], bonusTiles: [] },
+    { hand: [], bonusTiles: [], opening: 0 },
+    { hand: [], bonusTiles: [], opening: 0 },
+    { hand: [], bonusTiles: [], opening: 0 },
+    { hand: [], bonusTiles: [], opening: 0 },
   ];
 
   const deadWall = wall.splice(wall.length - 16, 16);
@@ -88,15 +90,19 @@ export function dealInitial(shuffledWall: WallTile[], dealerSeat: number): DealR
   return { hands, remainingWall: wall, deadWall };
 }
 
+/** A flower is replaced from the back of the wall: that tile becomes the next one the same player takes. */
+function takeFromBack(wall: WallTile[], deadWall: WallTile[]): void {
+  const replacement = deadWall.shift();
+  if (replacement) wall.unshift(replacement);
+}
+
 function drawTileForPlayer(wall: WallTile[], deadWall: WallTile[], dealt: DealtHand): void {
-  while (wall.length > 0) {
+  for (let first = true; wall.length > 0; first = false) {
     const wt = wall.shift()!;
     if (wt.isBonus) {
-      dealt.bonusTiles.push(wt.tile as BonusTile);
-      const replacement = deadWall.shift();
-      if (replacement) {
-        wall.push(replacement);
-      }
+      if (first) dealt.bonusTiles.splice(dealt.opening++, 0, wt.tile as BonusTile);
+      else dealt.bonusTiles.push(wt.tile as BonusTile);
+      takeFromBack(wall, deadWall);
       continue;
     }
     dealt.hand.push(tileToIndex(wt.tile as PlayTile));
@@ -114,10 +120,7 @@ export function drawFromWall(
     const wt = wall.shift()!;
     if (wt.isBonus) {
       bonusTiles.push(wt.tile as BonusTile);
-      const replacement = deadWall.shift();
-      if (replacement) {
-        wall.push(replacement);
-      }
+      takeFromBack(wall, deadWall);
       continue;
     }
     return { tile: tileToIndex(wt.tile as PlayTile), bonusTiles };

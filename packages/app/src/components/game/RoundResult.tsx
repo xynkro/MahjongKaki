@@ -97,7 +97,7 @@ export function RoundResult({ state, match, deltas, onNextHand, onEndMatch, amou
         {isDraw ? (
           <>
             <h2 className="text-2xl font-bold text-slate-300 mb-2">Draw</h2>
-            <p className="text-slate-400 text-sm">Wall exhausted — dealer keeps</p>
+            <p className="text-slate-400 text-sm">The wall ran out, so nobody wins. The dealer stays dealer.</p>
           </>
         ) : (
           <>
@@ -125,6 +125,7 @@ export function RoundResult({ state, match, deltas, onNextHand, onEndMatch, amou
           deltas={deltas}
           amount={amount}
           names={names}
+          stakeBase={stakeBase}
           count={celebrate
             ? { delayMs: FIRST_LAND_MS, durationMs: countDurationMs(chipCount), winner: state.humanSeat }
             : undefined}
@@ -158,12 +159,12 @@ export function RoundResult({ state, match, deltas, onNextHand, onEndMatch, amou
       {instant.length > 0 && (
         <section className="anim-rise card p-4" style={delay(200)}>
           <h3 className="section-title mb-1">Paid on the spot</h3>
-          <p className="text-slate-400 text-xs mb-2">Everyone else pays these straight away, win or not.</p>
+          <p className="text-slate-400 text-xs mb-2">These are paid during the hand, whoever wins.</p>
           <div className="space-y-1">
             {instant.map((p, i) => (
               <div key={i} className="flex justify-between gap-3 text-xs">
                 <span className="text-slate-300">{who(p.seat)}: {p.reason}</span>
-                <span className="text-amber-400 font-medium shrink-0">{pay(p.units)} from each</span>
+                <span className="text-amber-400 font-medium shrink-0">{pay(p.units)} from {p.from === undefined ? 'each' : who(p.from) === 'You' ? 'you' : who(p.from)}</span>
               </div>
             ))}
           </div>

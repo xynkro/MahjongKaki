@@ -7,17 +7,18 @@ interface TileRowProps {
   /** Drag a tile up past the threshold and release to "throw" (discard) it. */
   onThrow?: (tile: number, index: number) => void;
   selectedTiles?: Set<number>;
-  highlightTiles?: Set<number>;
   size?: 'sm' | 'md' | 'lg';
   sortTiles?: boolean;
   /** Stagger the entrance like a deal. Default true. */
   animateEntrance?: boolean;
-  /** Tile value just drawn — plays a one-shot settle on matching tile(s). */
+  /** Tile value just drawn — marked in gold, with a one-shot settle. */
   drawnTile?: number;
   /** Corner numbers on suit tiles: undefined follows the setting, false hides, true forces. */
   tag?: boolean;
   /** One line that never wraps (sideways phone): tiles shrink a little on narrow screens. */
   nowrap?: boolean;
+  /** The coach's pick: one copy gets a green foot. */
+  hintTile?: number;
 }
 
 const THROW_DISTANCE = 52; // px dragged up to commit a discard
@@ -27,13 +28,13 @@ export function TileRow({
   onTileClick,
   onThrow,
   selectedTiles,
-  highlightTiles,
   size = 'md',
   sortTiles = true,
   animateEntrance = true,
   drawnTile,
   tag,
   nowrap,
+  hintTile,
 }: TileRowProps) {
   const displayTiles = sortTiles ? [...tiles].sort((a, b) => a - b) : tiles;
   const sizeClass = size === 'sm' ? 'w-9 h-12' : size === 'lg' ? 'w-14 h-[78px]'
@@ -52,7 +53,8 @@ export function TileRow({
         const copy = seen.get(tile) ?? 0;
         seen.set(tile, copy + 1);
         const isSelected = selectedTiles?.has(i);
-        const isHighlight = highlightTiles?.has(tile);
+        // Only the tile you just drew, not every copy of it you hold.
+        const isDrawn = tile === drawnTile && i === displayTiles.lastIndexOf(tile);
         const dragging = drag?.idx === i;
         const willThrow = dragging && drag!.dy < -THROW_DISTANCE;
 
@@ -99,13 +101,14 @@ export function TileRow({
             className={`${sizeClass} relative rounded-[7px] flex items-center justify-center overflow-hidden tile-sheen
               border border-[#C6AE84] shadow-tile will-change-transform ${dragging ? '' : 'transition-transform duration-150 ease-out'}
               ${animateEntrance ? 'anim-tile' : ''}
-              ${drawnTile !== undefined && tile === drawnTile ? 'anim-draw' : ''}
+              ${isDrawn ? 'anim-draw' : ''}
               ${willThrow ? 'ring-2 ring-emerald-400 shadow-tile-up' : isSelected ? '-translate-y-1.5 ring-2 ring-amber-400 shadow-tile-up' : ''}
-              ${isHighlight ? 'ring-2 ring-amber-400/70' : ''}
+              ${isDrawn && !isSelected ? 'ring-2 ring-amber-400/70' : ''}
               ${onThrow ? 'cursor-grab' : onTileClick ? 'cursor-pointer active:[transform:perspective(560px)_rotateX(24deg)_scale(0.94)]' : 'cursor-default'}
             `}
           >
             <TileFace index={tile} size={size} tag={tag} />
+            {tile === hintTile && i === displayTiles.indexOf(tile) && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[5px] bg-emerald-500" />}
           </button>
         );
       })}

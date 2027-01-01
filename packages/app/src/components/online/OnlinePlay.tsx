@@ -292,6 +292,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
           onTsumo={() => s.move({ type: 'claim', claimType: 'win', player: seat, tilesFromHand: [] })}
           onQuit={() => setConfirmLeave(true)}
           seatNames={names}
+          purse={{ totals: view.progress.totals, base: 1, points: true }}
           statusText={statusText}
         />
       </div>

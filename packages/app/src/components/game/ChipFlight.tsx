@@ -74,6 +74,10 @@ export function ChipFlight({ sources, winner, boardRef }: {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  return <Chips flights={flights} />;
+}
+
+function Chips({ flights }: { flights: Flight[] }) {
   if (flights.length === 0) return null;
   return createPortal(
     <div aria-hidden>
@@ -97,4 +101,23 @@ export function ChipFlight({ sources, winner, boardRef }: {
     </div>,
     document.body,
   );
+}
+
+/** Chips crossing the table for an instant payment, from each payer's name plate to the receiver's. */
+export function PayFlight({ moves }: { moves: { from: number; to: number }[] }) {
+  const [flights, setFlights] = useState<Flight[]>([]);
+  useEffect(() => {
+    const at = (seat: number) => {
+      const r = document.querySelector(`[data-seat-plate="${seat}"]`)?.getBoundingClientRect();
+      return r && { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    setFlights(moves.flatMap(({ from, to }, i) => {
+      const a = at(from), b = at(to);
+      if (!a || !b) return [];
+      return [0, 1, 2].map(k => ({ left: a.x + k * 5 - 5, top: a.y, dx: b.x - a.x, dy: b.y - a.y, arc: 30 + k * 12, delay: i * 60 + k * CLINK_GAP_MS }));
+    }));
+    const id = window.setTimeout(() => setFlights([]), 1400);
+    return () => clearTimeout(id);
+  }, [moves]);
+  return <Chips flights={flights} />;
 }

@@ -30,8 +30,8 @@ export function FirstRunDisclaimer({ onAccept }: { onAccept: () => void }) {
       <div className="card anim-pop w-full max-w-sm p-6 space-y-3">
         <h2 className="font-display text-2xl text-ink">Welcome to MahjongKaki</h2>
         <p className="text-[15px] text-ink leading-relaxed">
-          A place to learn Singapore mahjong and practise it. Games are scored in points, never money, and the app
-          doesn’t take bets.
+          A place to learn Singapore mahjong and practise it. Games against the AI use
+          pretend money. You can’t buy it, win it or cash it out, and the app doesn’t take bets.
         </p>
         <p className="text-sm text-mute leading-relaxed">
           Your progress stays on this phone, with no account and no tracking. Playing online with friends sends your
@@ -80,8 +80,8 @@ export function LegalSheet({ open, onClose }: { open: boolean; onClose: () => vo
           <Section title="Not a gambling app">
             <p>
               MahjongKaki does <strong className="text-amber-400">not</strong> accept bets, hold funds, move money, or
-              facilitate any wager. Games are scored in points. An optional setting shows scores in cents for people who
-              keep score that way at home; it is a display only, and nothing is ever paid through the app.
+              facilitate any wager. Games against the AI show pretend money so you can follow who pays whom. It can’t be
+              bought, won or cashed out, and you can switch to points instead. Nothing is ever paid through the app.
             </p>
           </Section>
 

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { type RulesConfig } from '@mahjongkaki/engine';
 import { useRules, setRule, resetRules } from '../lib/settings';
+import { SoundOptions } from './SoundOptions';
 import { useDisplay, setDisplay } from '../lib/display';
 import { haptics, sound, setHapticsEnabled, hapticsEnabled } from '../lib/haptics';
 import { useTheme, setTheme } from '../lib/theme';
@@ -67,7 +68,6 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
   const rules = useRules();
   const display = useDisplay();
   const theme = useTheme();
-  const [snd, setSnd] = useState(sound.enabled);
   const [hap, setHap] = useState(hapticsEnabled());
   if (!open) return null;
 
@@ -160,7 +160,7 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
             <Row label="Beginner tile labels" desc="Numbers on the suit tiles, and English names with pinyin (East, dōng) on the winds and dragons.">
               <Toggle value={display.tileMode === 'beginner'} onChange={v => setDisplay('tileMode', v ? 'beginner' : 'classic')} />
             </Row>
-            <Row label="3D table" desc="Play on a table in perspective, with the wall and everyone's tiles. Off: a flat list of who threw what, with bigger tiles.">
+            <Row label="3D table" desc="Play on a real table with the wall, flying tiles and everyone's throws. Off: a flat list of who threw what.">
               <Toggle value={display.table3d} onChange={v => setDisplay('table3d', v)} />
             </Row>
             <Row label="Turn guide" desc="One line in games saying whose turn it is and what you can do.">
@@ -175,7 +175,7 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
             <Row label="Show the deal" desc="At the start of each hand against the AI: the wall being built, the dice roll, and the tiles dealt out.">
               <Toggle value={display.showDeal} onChange={v => setDisplay('showDeal', v)} />
             </Row>
-            <Row label="Score in cents" desc="Off: games against the AI keep score in points. On: amounts show as cents and dollars, for home games that settle that way.">
+            <Row label="Play money" desc="Games against the AI use pretend money, so you can see who is winning and losing. Off: points. Nothing real is ever paid.">
               <Toggle value={display.money} onChange={v => setDisplay('money', v)} />
             </Row>
             <Row label="Term tooltips" desc="Tap underlined terms (Tai, Shooter…) anywhere for a quick definition.">
@@ -185,9 +185,7 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
 
           <section className="card p-4">
             <h3 className="section-title mb-1">Feedback</h3>
-            <Row label="Sound effects" desc="Tile clicks, wins, flowers (works on iPhone).">
-              <Toggle value={snd} onChange={v => { sound.setEnabled(v); setSnd(v); if (v) sound.tap(); }} />
-            </Row>
+            <SoundOptions />
             <Row label="Haptics" desc="Vibration on Android devices.">
               <Toggle value={hap} onChange={v => { setHapticsEnabled(v); setHap(v); }} />
             </Row>

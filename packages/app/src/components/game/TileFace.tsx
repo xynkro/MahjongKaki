@@ -107,7 +107,7 @@ export function honourName(t: ReturnType<typeof indexToTile>): { en: string; pin
   return null;
 }
 
-function beginnerTag(t: ReturnType<typeof indexToTile>): { label: string; color: string } {
+export function beginnerTag(t: ReturnType<typeof indexToTile>): { label: string; color: string } {
   if (t.kind === 'suit') return { label: String(t.value), color: '#26201a' };
   if (t.kind === 'wind') return { label: { east: 'E', south: 'S', west: 'W', north: 'N' }[t.wind], color: '#26201a' };
   if (t.dragon === 'red') return { label: 'Rd', color: '#b5392a' };

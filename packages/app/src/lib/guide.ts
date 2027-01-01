@@ -33,7 +33,7 @@ export function turnGuide(state: GameState, o: GuideInput): string | null {
   const dealerFirst = state.turnCount === 0 && cur === state.dealerSeat && state.phase === 'discard';
   if (cur === hs) {
     if (state.phase === 'draw' || o.awaiting) return 'Your turn. Tap the glowing stack in the wall to draw a tile.';
-    if (o.canTsumo) return 'This tile wins you the hand! Tap Tsumo, or throw a tile to play on.';
+    if (o.canTsumo) return 'This tile wins you the hand! Tap Zimo, or throw a tile to play on.';
     if (dealerFirst) return 'You are the dealer, so you start with 14 tiles and throw first. Drag a tile up, or tap it twice.';
     if (o.canKong) return 'You have all four of a kind. Tap Kong to show them and draw a spare, or throw a tile.';
     return 'Your turn. Throw a tile you don’t need: drag it up, or tap it twice.';

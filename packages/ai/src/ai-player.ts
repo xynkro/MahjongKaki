@@ -22,7 +22,7 @@ export function aiDecide(state: GameState, seat: number, profile: AiProfile): Ga
       }
     }
 
-    const tile = pickDiscard(hand, melds, state.discards, profile);
+    const tile = pickDiscard(hand, state.melds.flat(), state.discards, profile);
     return { type: 'discard', tile };
   }
 

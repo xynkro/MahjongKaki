@@ -15,43 +15,40 @@ interface ClaimOverlayProps {
 const LABEL: Record<string, string> = { win: 'Hu! (win)', kong: 'Kong', pung: 'Pung', chow: 'Chow' };
 // What each call means, in a few words, for the turn guide.
 const WHY: Record<string, string> = {
-  win: 'This tile finishes your hand.',
-  kong: 'You hold three; take it for four. You draw a spare after.',
-  pung: 'You hold two; take it for three of a kind.',
-  chow: 'It finishes a run of three. Only from the player on your left.',
+  win: 'You win!',
+  kong: 'Four of a kind.',
+  pung: 'Three of a kind.',
+  chow: 'A run of three.',
 };
 
 export function ClaimOverlay({ claims, lastDiscardTile, onClaim, onSkip, tip }: ClaimOverlayProps) {
   const { turnGuide } = useDisplay();
-  const ring = 'ring-2 ring-offset-2 ring-offset-[color:var(--surface)] ring-accent';
+  const chows = claims.filter(c => c.claimType === 'chow').length;
+  const btn = `min-h-[46px] min-w-[76px] flex-1 px-3 rounded-xl text-[15px] font-bold leading-tight active:scale-95`;
+  const pick = (on: boolean) => (on ? 'ring-2 ring-offset-2 ring-offset-[color:var(--surface)] ring-accent' : '');
+  const why = (text: string) => turnGuide && <span className="mt-0.5 block text-[11px] font-normal leading-tight opacity-85">{text}</span>;
   return (
-    <div className="claim-sheet anim-pop bg-surface border-t border-line p-4 pb-safe">
-      <div className="flex items-center justify-center gap-2 mb-3">
-        <span className="text-ink text-[15px] font-semibold">Take this tile?</span>
-        <TileRow tiles={[lastDiscardTile]} size="lg" sortTiles={false} animateEntrance={false} />
-      </div>
-      {tip && (
-        <p className="text-[13px] leading-snug text-ink text-center mb-3 max-w-sm mx-auto" role="status">
-          <span className="font-semibold text-accent">Coach: </span>{tip.text}
+    <div className="claim-sheet anim-pop bg-surface" role="group" aria-label="Take this tile?">
+      <div className="flex min-w-0 items-center gap-2">
+        <TileRow tiles={[lastDiscardTile]} size="sm" sortTiles={false} animateEntrance={false} />
+        <p className="text-[13px] leading-snug text-ink" role="status">
+          {tip ? <><span className="font-semibold text-accent">Coach: </span>{tip.text}</> : <span className="text-[15px] font-semibold">Take this tile?</span>}
         </p>
-      )}
-      <div className="flex gap-2 justify-center flex-wrap">
+      </div>
+      <div className="flex flex-wrap gap-2">
         {claims.map((claim, i) => (
           <button
             key={`${claim.claimType}-${i}`}
             onClick={() => { haptics.select(); onClaim(claim); }}
-            className={`min-h-[44px] px-5 rounded-xl font-semibold text-[15px] active:scale-95 btn-primary ${tip?.pick === i ? ring : ''} ${turnGuide ? 'py-1.5 max-w-[11rem] leading-tight' : ''}`}
+            className={`${btn} btn-primary ${pick(tip?.pick === i)}`}
           >
-            {LABEL[claim.claimType] ?? claim.claimType}
-            {turnGuide && <span className="block text-[11.5px] font-normal opacity-85">{WHY[claim.claimType]}</span>}
+            {LABEL[claim.claimType] ?? claim.claimType}{claim.claimType === 'chow' && chows > 1 ? ` with ${claim.tilesFromHand.map(t => (t % 9) + 1).join(' and ')}` : ''}
+            {why(WHY[claim.claimType])}
           </button>
         ))}
-        <button
-          onClick={() => { haptics.tap(); onSkip(); }}
-          className={`min-h-[44px] px-5 btn-ghost rounded-xl text-[15px] active:scale-95 ${tip && tip.pick === null ? ring : ''} ${turnGuide ? 'py-1.5 max-w-[11rem] leading-tight' : ''}`}
-        >
+        <button onClick={() => { haptics.tap(); onSkip(); }} className={`${btn} btn-ghost ${pick(Boolean(tip && tip.pick === null))}`}>
           Skip
-          {turnGuide && <span className="block text-[11.5px] font-normal opacity-80">Let it go. Someone else may still take it.</span>}
+          {why('Let it go.')}
         </button>
       </div>
     </div>

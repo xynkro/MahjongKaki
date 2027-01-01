@@ -1,8 +1,11 @@
 // Game options with plain on/off switches: how the table looks, how much help you get, and
 // (before a match) the house rules. Shown on the Play setup screen and from Options in a game.
+import { useState } from 'react';
 import { type RulesConfig } from '@mahjongkaki/engine';
 import { useDisplay, setDisplay } from '../../lib/display';
 import { useRules, setRule } from '../../lib/settings';
+import { NumbersCard } from './NumbersCard';
+import { SoundOptions } from '../SoundOptions';
 import { Row, Toggle, Segmented, Stepper } from '../SettingsSheet';
 
 interface Props {
@@ -16,6 +19,7 @@ interface Props {
 
 export function GameOptions({ inGame, matchRules, fast, onFast }: Props) {
   const d = useDisplay();
+  const [numbers, setNumbers] = useState(false);
   const saved = useRules();
   const rules = inGame && matchRules ? matchRules : saved;
   const set = <K extends keyof RulesConfig>(k: K, v: RulesConfig[K]) => setRule(k, v);
@@ -25,7 +29,7 @@ export function GameOptions({ inGame, matchRules, fast, onFast }: Props) {
     <div className="space-y-4">
       <section className="card p-4">
         <h3 className="section-title mb-1">Table and help</h3>
-        <Row label="3D table" desc="The table in perspective, with the wall and everyone's tiles. Off: a flat list with bigger tiles.">
+        <Row label="3D table" desc="A real table with the wall, flying tiles and everyone's throws. Off: a flat list of who threw what.">
           <Toggle value={d.table3d} onChange={v => setDisplay('table3d', v)} />
         </Row>
         <Row label="Turn guide" desc="Says whose turn it is and what you can do: draw, throw, call or skip.">
@@ -43,11 +47,23 @@ export function GameOptions({ inGame, matchRules, fast, onFast }: Props) {
         <Row label="Beginner tile labels" desc="Numbers on suit tiles, English names on winds and dragons.">
           <Toggle value={d.tileMode === 'beginner'} onChange={v => setDisplay('tileMode', v ? 'beginner' : 'classic')} />
         </Row>
+        {!inGame && (
+          <Row label="Play money" desc="Everyone starts with the same pretend money and it moves as you play. Off: points.">
+            <Toggle value={d.money} onChange={v => setDisplay('money', v)} />
+          </Row>
+        )}
+        <button type="button" onClick={() => setNumbers(true)} className="w-full min-h-[44px] text-left text-[15px] font-medium text-accent">Chinese numbers 1 to 9 →</button>
+        {numbers && <NumbersCard onClose={() => setNumbers(false)} />}
         {onFast && (
           <Row label="Faster AI" desc="The other players move quicker. Your own turns are never timed.">
             <Toggle value={Boolean(fast)} onChange={onFast} />
           </Row>
         )}
+      </section>
+
+      <section className="card p-4">
+        <h3 className="section-title mb-1">Sound</h3>
+        <SoundOptions />
       </section>
 
       <section className="card p-4">

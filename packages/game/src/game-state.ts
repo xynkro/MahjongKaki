@@ -17,6 +17,9 @@ export interface GameState {
   melds: Meld[][];
   discards: number[][];
   flowers: BonusTile[][];
+  /** How many of each seat's flowers were in the hand as dealt (they come first): a pair made there pays double.
+   *  Missing on games saved before Jan 2027. */
+  openingBonus?: number[];
   currentPlayer: number;
   humanSeat: number;
   phase: GamePhase;
@@ -57,6 +60,7 @@ export function createGame(humanSeat: number = 0, dealerSeat: number = 0, prevai
     melds: [[], [], [], []],
     discards: [[], [], [], []],
     flowers: deal.hands.map(h => h.bonusTiles),
+    openingBonus: deal.hands.map(h => h.opening),
     currentPlayer: dealerSeat,
     humanSeat,
     phase: 'discard',

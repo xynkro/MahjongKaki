@@ -28,12 +28,13 @@ function isLoner(tile: number, hand: number[]): boolean {
   });
 }
 
-export function coachDiscard(hand: number[], melds: Meld[], discardLog: { tile: number; player: number }[]): CoachTip | null {
+/** `shown`: every set on the table, anyone's. */
+export function coachDiscard(hand: number[], shown: Meld[], discardLog: { tile: number; player: number }[]): CoachTip | null {
   if (hand.length === 0) return null;
   const ponds: number[][] = [[], [], [], []];
   for (const d of discardLog) ponds[d.player]?.push(d.tile);
 
-  const [best] = evaluateDiscards(hand, melds, ponds, EXPERT);
+  const [best] = evaluateDiscards(hand, shown, ponds, EXPERT);
   if (!best) return null;
   const name = tileName(best.tile);
 

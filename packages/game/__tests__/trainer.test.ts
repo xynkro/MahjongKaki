@@ -107,7 +107,7 @@ describe('grading', () => {
     if (!drill) return;
 
     const tied = { tileIndex: 33, totalAcceptance: drill.optimalAcceptance };
-    const withTie = { ...drill, allCandidates: [...drill.allCandidates, tied] } as typeof drill;
+    const withTie = { ...drill, allCandidates: [...drill.allCandidates.filter(c => c.tileIndex !== 33), tied] } as typeof drill;
     const grade = gradeEfficiency(withTie, 33);
     expect(grade.isOptimal).toBe(true);
     expect(grade.ratio).toBe(1);
@@ -151,7 +151,7 @@ describe('shantenWithMelds', () => {
 
   it('is closer to tenpai than the same tiles with no called meld', () => {
     const concealed = [0, 1, 2, 3, 4, 5, 9, 9, 9, 18, 18];
-    expect(shantenWithMelds(concealed, 1)).toBeLessThan(shanten(concealed));
+    expect(shantenWithMelds(concealed, 1)).toBeLessThan(shantenWithMelds(concealed, 0));
   });
 });
 

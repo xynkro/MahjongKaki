@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { formatCurrency } from '@mahjongkaki/engine';
 import type { MatchProgress } from '@mahjongkaki/game';
 import { seatWindOf } from './match';
+import { holding } from './SeatPlate';
 
 const WIND_CHARS: Record<string, string> = { east: '東', south: '南', west: '西', north: '北' };
 
@@ -60,12 +61,14 @@ function SeatTotal({ seat, total, delta, count, amount }: { seat: number; total:
   );
 }
 
-export function Scoreboard({ match, deltas, count, amount = money, names }: {
+export function Scoreboard({ match, deltas, count, amount = money, names, stakeBase }: {
   match: MatchProgress & { humanSeat: number };
   deltas?: number[];
   count?: TotalCount;
   amount?: Amount;
   names?: string[];
+  /** With play money: show what everyone is holding, and this hand's change under it. */
+  stakeBase?: number;
 }) {
   return (
     <div className="card p-3">
@@ -95,7 +98,7 @@ export function Scoreboard({ match, deltas, count, amount = money, names }: {
                 {isDealer && <span className="text-[11px] text-amber-400 font-bold">庄</span>}
               </div>
               <div className="text-[12px] text-slate-500 truncate">{isYou ? 'You' : names?.[seat] ?? 'AI'}</div>
-              <SeatTotal seat={seat} total={total} delta={d} count={count} amount={amount} />
+              <SeatTotal seat={seat} total={total} delta={d} count={count} amount={stakeBase !== undefined && amount === money ? n => holding(n, stakeBase) : amount} />
               {d !== 0 && (
                 <div className={`text-[12px] ${d > 0 ? 'text-emerald-400/70' : 'text-red-400/70'}`}>{amount(d)}</div>
               )}
