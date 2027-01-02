@@ -4,10 +4,11 @@
 
 import { type GameAction, type GameState, getAvailableActions } from '@mahjongkaki/game';
 import { type Table, type Stage, awaited } from './table.js';
+import { type RoomSetup, setupOf } from './setup.js';
 
 export const HIDDEN_TILE = -1;
 
-export type GameView = Omit<GameState, 'wall' | 'deadWall'> & { wallCount: number };
+export type GameView = Omit<GameState, 'wall' | 'deadWall'> & { wallCount: number; /** Replacement tiles left at the back. */ deadCount?: number };
 
 export interface FrameView {
   seq: number;
@@ -27,6 +28,9 @@ export interface SeatView {
   deltas: Table['deltas'];
   progress: Table['progress'];
   waitingOn: number[];       // seats the game is waiting for
+  setup?: RoomSetup;         // what the host chose (missing only from a server older than 2 Jan 2027)
+  dice?: Table['dice'];
+  dealUntil?: number;        // server time at which the deal stops showing
 }
 
 export function redactGame(game: GameState, seat: number): GameView {
@@ -36,6 +40,7 @@ export function redactGame(game: GameState, seat: number): GameView {
     ...open,
     humanSeat: seat,
     wallCount: wall.length,
+    deadCount: deadWall.length,
     hands: game.hands.map((h, s) => (s === seat || s === revealed ? h : h.map(() => HIDDEN_TILE))),
     pendingClaims: game.pendingClaims.filter(c => c.player === seat),
     lastDraw: game.lastDraw && game.lastDraw.player !== seat
@@ -74,5 +79,8 @@ export function viewFor(table: Table, frames: GameState[], seat: number, now: nu
     deltas: table.deltas,
     progress: table.progress,
     waitingOn: awaited(table),
+    setup: setupOf(table),
+    dice: table.dice,
+    dealUntil: table.dealUntil,
   };
 }

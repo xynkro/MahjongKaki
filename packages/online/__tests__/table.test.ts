@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_RULES } from '@mahjongkaki/engine';
 import { type ClaimAction, type GameAction, getAvailableActions } from '@mahjongkaki/game';
 import {
-  type Table, type TableResult, CLAIM_MS, act, awaited, endMatch, join, leave, newTable, ready, seatOf, setBack,
+  type Table, type TableResult, CLAIM_MS, DEAL_MS, TURN_MS, act, awaited, endMatch, join, leave, newTable, ready, seatOf, setBack,
   startMatch, tick,
 } from '../src/table';
 import { HIDDEN_TILE, redactGame, viewFor } from '../src/view';
+import { cleanSetup, configure } from '../src/setup';
 
 function room(...names: string[]): Table {
   let t = newTable('u0', names[0] ?? 'Host', DEFAULT_RULES);
@@ -116,7 +117,7 @@ describe('claim window', () => {
       hands: [[], [5, 5, 9, 9], [], [3, 4, 9, 9]],
       pendingClaims: [c(pung, 1), c(chow, 2)],
     };
-    return { ...table, game, votes: {}, deadline: 100_000 };
+    return { ...table, game, votes: {}, deadline: 100_000, dealUntil: 0 };
   }
 
   it('waits for every human with a claim, then gives pung priority over chow', () => {
@@ -206,6 +207,43 @@ describe('host controls', () => {
     const { table } = startMatch(room('A', 'B'), 0);
     expect(endMatch(table, 'u1')).toBeNull();
     expect(endMatch(table, 'u0')!.stage).toBe('over');
+  });
+});
+
+describe('room setup', () => {
+  it('takes only known rules with sensible values, and keeps the rest', () => {
+    const s = cleanSetup({ rules: { minTai: 2, taiCap: null, anyFlowerScores: true, shooterMode: 'free', concealedHandTai: 1e9, animalsEnabled: 'no', evil: 1 }, stakeIndex: 99, difficulty: 'god' });
+    expect(s).toEqual({ rules: { ...DEFAULT_RULES, minTai: 2, taiCap: null, anyFlowerScores: true }, stakeIndex: -1, difficulty: 'medium' });
+    expect(cleanSetup(null).rules).toEqual(DEFAULT_RULES);
+    expect(cleanSetup({ rules: 'x', stakeIndex: 4 }).stakeIndex).toBe(4);
+  });
+
+  it('only the host changes it, only before the deal, and the game is played by it', () => {
+    const t = room('A', 'B');
+    expect(configure(t, 'u1', { stakeIndex: 2 })).toBeNull();
+    const set = configure(t, 'u0', { rules: { animalsEnabled: false, minTai: 3 }, stakeIndex: 2 })!;
+    expect(configure(set, 'u0', { stakeIndex: 1 })!.rules.minTai).toBe(3); // a partial change keeps the rest
+    const { table, frames } = startMatch(set, 0);
+    expect(table.game!.rules).toMatchObject({ animalsEnabled: false, minTai: 3 });
+    expect(configure(table, 'u0', { stakeIndex: 0 })).toBeNull();
+    expect(viewFor(table, frames, 1, 0).setup).toMatchObject({ stakeIndex: 2 });
+  });
+});
+
+describe('the deal', () => {
+  it('starts every clock after the deal has been shown, even if someone skips it', () => {
+    const r = startMatch(room('A', 'B', 'C', 'D'), 1_000);
+    expect(r.table.deadline).toBeGreaterThanOrEqual(1_000 + DEAL_MS + TURN_MS);
+    const quick = act(r.table, 'u0', pickFor(r.table, 0), 2_000)!; // the dealer skipped the show
+    expect(quick.table.deadline).toBeGreaterThanOrEqual(1_000 + DEAL_MS + CLAIM_MS);
+    const later = act(r.table, 'u0', pickFor(r.table, 0), 20_000)!;
+    expect(later.table.deadline).toBeLessThan(20_000 + 2_000 + TURN_MS);
+  });
+
+  it('gives every phone the same dice', () => {
+    const r = startMatch(room('A', 'B'), 0);
+    expect(r.table.dice!.a).toBeGreaterThanOrEqual(1);
+    expect(viewFor(r.table, r.frames, 0, 0).dice).toEqual(viewFor(r.table, r.frames, 1, 0).dice);
   });
 });
 

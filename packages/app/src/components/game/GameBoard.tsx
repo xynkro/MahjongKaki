@@ -2,8 +2,9 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, type MutableRefO
 import { coachDiscard, tileName } from '../../lib/coach';
 import { useDisplay } from '../../lib/display';
 import { type GameState, type GameAction, instantPayments, paymentUnits } from '@mahjongkaki/game';
-import { tileToIndex, type Meld, type Wind, type BonusTile, WINDS, formatCurrency } from '@mahjongkaki/engine';
-import { AnimalArt, FlowerArt } from '../BonusArt';
+import { tileToIndex, type Meld, type Wind, WINDS, formatCurrency } from '@mahjongkaki/engine';
+import { arrange, moveTile } from '../../lib/arrange';
+import { BonusPicture, SeatSheet } from './SeatSheet';
 import { TileRow } from './TileRow';
 import { TileFace } from './TileFace';
 import { haptics, sound } from '../../lib/haptics';
@@ -12,21 +13,16 @@ import { Table3D } from './Table3D';
 import { SeatPlate, CallSplash, type Purse } from './SeatPlate';
 import { PayFlight } from './ChipFlight';
 import { useTableEvents } from './useTableEvents';
-import { FLIGHT_MS, firstRow } from './table-layout';
+import { FIRST_DEALER, FLIGHT_MS, firstRow } from './table-layout';
 import { turnGuide } from '../../lib/guide';
 import { kakiAt, kakiNames } from '../../lib/kaki';
 import { useImmersive, useLandscape } from '../../lib/immersive';
-import { WallRing, useDealIntro, DiceFace, rollDice, dealtCount, breakSeat, wallUsage, totalTiles } from './Wall';
+import { WallRing, useDealIntro, DiceFace, rollDice, dealtCount, breakSeat, wallUsage, totalTiles, type Dice } from './Wall';
 import rosewood from '../../assets/rosewood.jpg';
 
 const WIND_CHARS: Record<Wind, string> = { east: '東', south: '南', west: '西', north: '北' };
 const WIND_EN: Record<Wind, string> = { east: 'East', south: 'South', west: 'West', north: 'North' };
 const IVORY = 'linear-gradient(to bottom, #FBF4E4 0%, #F1E7D2 55%, #E4D2AC 100%)';
-
-function BonusPicture({ tile, className }: { tile: BonusTile; className: string }) {
-  if (tile.kind === 'animal') return <AnimalArt animal={tile.animal} className={className} />;
-  return <FlowerArt tile={tile.kind === 'flower' ? { kind: 'flower', name: tile.flower } : { kind: 'season', name: tile.season }} className={className} />;
-}
 
 /** The last draw you have seen, with your kong and flower counts at that point. */
 export interface Taken { draw: string; kongs: number; flowers: number }
@@ -51,6 +47,8 @@ interface GameBoardProps {
   /** Play the wall-building, dice and deal intro; the game waits until onDealDone. */
   dealIntro?: boolean;
   onDealDone?: () => void;
+  /** Online: the server's roll, the same on every phone. The deal then plays through by itself. */
+  dice?: Dice;
   /** Play vs AI: the Faster button (AI moves quicker; your own turns are never timed). */
   fast?: boolean;
   onToggleFast?: () => void;
@@ -111,8 +109,8 @@ function LastThrown({ last, takenBy, who, wind, wallLeft, animCls }: {
 }
 
 /** One player's row: name, tiles in hand, flowers, their melds (outlined), then everything they have thrown. */
-function PlayerRow({ state, seat, title, short, lastIdx }: {
-  state: GameState; seat: number; title: string; short: string; lastIdx: number;
+function PlayerRow({ state, seat, title, short, lastIdx, onOpen }: {
+  state: GameState; seat: number; title: string; short: string; lastIdx: number; onOpen: () => void;
 }) {
   const w = seatWind(seat, state.dealerSeat);
   const tiles = state.hands[seat].length;
@@ -127,16 +125,18 @@ function PlayerRow({ state, seat, title, short, lastIdx }: {
     >
       <div className="flex flex-wrap gap-[3px] items-center">
         {/* Name chip, the same height as a tile, so a short row stays one line tall. */}
-        <div className="h-[42px] min-w-[64px] max-w-[96px] mr-1 flex flex-col justify-center leading-none">
+        <button type="button" aria-label={`${title}: see their flowers, animals and sets`} onClick={e => { e.stopPropagation(); onOpen(); }} className="h-[42px] min-w-[64px] max-w-[96px] mr-1 flex flex-col justify-center text-left leading-none">
           <div className="flex items-baseline gap-1 min-w-0">
             <span className={`text-[17px] font-bold ${isCurrent ? 'text-emerald-300' : 'text-amber-50'}`}>{WIND_CHARS[w]}</span>
             <span className={`text-[13px] font-semibold truncate ${isCurrent ? 'text-emerald-200' : 'text-amber-50/90'}`}>{short}</span>
+            {seat === state.dealerSeat && <span className="shrink-0 rounded-full bg-[#e0ad3a] px-1 text-[11px] font-bold text-[#7d130b]" title="Dealer">庄</span>}
+            {seat === FIRST_DEALER && <span className="shrink-0 rounded-sm bg-[#9c1f16] px-1 text-[11px] font-bold text-[#ffd88a]" title={`First dealer. ${WIND_EN[state.prevailingWind]} round`}>{WIND_CHARS[state.prevailingWind]}</span>}
           </div>
           <div className="mt-1 text-[11.5px] text-amber-100/65 whitespace-nowrap">
             {isCurrent ? <span className="font-semibold text-emerald-300">playing · </span> : null}{tiles} tiles
             {state.flowers[seat].length > 0 && <span className="text-amber-400"> ✿{state.flowers[seat].length}</span>}
           </div>
-        </div>
+        </button>
         {melds.map((m, mi) => (
           <div key={`m${mi}`} className="flex gap-px rounded-md ring-2 ring-sky-300/80 p-px mr-1" title={`${m.type} shown`}>
             {meldToIndices(m).map((t, k) => (
@@ -199,14 +199,15 @@ function IconButton({ icon, label, onClick, pressed }: { icon: keyof typeof icon
 
 export function GameBoard({
   state, availableActions, onDiscard, onDeclareKong, onTsumo, onQuit, instant = false, purse, seatNames, statusText, allowCoach = true,
-  dealIntro = false, onDealDone, fast, onToggleFast, onOptions, takenRef,
+  dealIntro = false, onDealDone, dice: sharedDice, fast, onToggleFast, onOptions, takenRef,
 }: GameBoardProps) {
   useImmersive(true);
   const landscape = useLandscape();
   const { coach, drawYourself, table3d, turnGuide: guideOn } = useDisplay();
   const [noWebgl, setNoWebgl] = useState(false);
   const in3d = table3d && !noWebgl;
-  const [dice] = useState(rollDice);
+  const [rolled] = useState(rollDice);
+  const dice = sharedDice ?? rolled;
   const soundOn = useSoundOn();
   const [selected, setSelected] = useState<{ tile: number; idx: number } | null>(null);
 
@@ -224,7 +225,7 @@ export function GameBoard({
   const drawKey = state.lastDraw ? `${state.lastDraw.player}:${state.lastDraw.tile}:${state.wall.length}:${kongs}` : '';
   const now: Taken = { draw: drawKey, kongs, flowers: state.flowers[hs].length };
   const [taken, setTaken] = useState<Taken>(takenRef?.current ?? now);
-  const awaiting = allowCoach && drawYourself && isHumanTurn && state.lastDraw?.player === hs && drawKey !== taken.draw ? state.lastDraw : null;
+  const awaiting = drawYourself && isHumanTurn && state.lastDraw?.player === hs && drawKey !== taken.draw ? state.lastDraw : null;
   const markTaken = () => { setTaken(now); if (takenRef) takenRef.current = now; };
   useEffect(() => { if (!awaiting) markTaken(); }, [awaiting !== null, drawKey, kongs, state.flowers[hs].length]); // eslint-disable-line react-hooks/exhaustive-deps
   const fromBack = kongs > taken.kongs;
@@ -242,7 +243,7 @@ export function GameBoard({
     [allowCoach, coach, canAct, state.turnCount, state.hands[hs].length],
   );
 
-  const intro = useDealIntro(dealIntro, state, state.flowers.some(f => f.length > 0));
+  const intro = useDealIntro(dealIntro, state, state.flowers.some(f => f.length > 0), sharedDice && onDealDone);
   const usage = wallUsage(state);
 
   useEffect(() => { setSelected(null); }, [state.turnCount, state.phase, kongs, state.hands[hs].length]);
@@ -340,19 +341,32 @@ export function GameBoard({
     const at = myTiles.lastIndexOf(awaiting.tile);
     myTiles = at < 0 ? myTiles : [...myTiles.slice(0, at), ...myTiles.slice(at + 1)];
   }
+  // Your own arrangement, once you have moved a tile. Each hand starts sorted.
+  const [order, setOrder] = useState<number[] | null>(null);
+  const arranged = arrange(order, myTiles);
+  const held = arranged.join();
+  useEffect(() => { setOrder(o => o && arranged); }, [held]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [lookAt, setLookAt] = useState<number | null>(null); // whose flowers are open
   const seatCount = (seat: number) => (dealIntro ? dealtCount(intro.dealt, seat, state.dealerSeat) : undefined);
 
-  function throwTile(tile: number) {
+  function throwTile(tile: number, idx: number) {
     if (!canAct) return;
     haptics.select();
+    setOrder(o => o && o.filter((_, i) => i !== idx)); // that copy, not its twin elsewhere in the hand
     onDiscard(tile);
     setSelected(null);
   }
   function handleTileClick(tile: number, idx: number) {
     if (!canAct) return;
-    if (selected?.idx === idx) { throwTile(tile); return; }
+    if (selected?.idx === idx) { throwTile(tile, idx); return; }
     haptics.tap();
     setSelected({ tile, idx });
+  }
+
+  function rearrange(from: number, to: number) {
+    haptics.tap();
+    setSelected(null);
+    setOrder(moveTile(arranged, from, to));
   }
 
   const wallProps = {
@@ -375,15 +389,20 @@ export function GameBoard({
         ready={intro.ready}
         last={intro.last}
         names={names}
+        auto={Boolean(sharedDice)}
         onNext={() => { haptics.tap(); if (intro.last) onDealDone?.(); else intro.next(); }}
         onSkip={() => onDealDone?.()}
       />
     </div>
   );
 
+  const seatSheet = lookAt !== null && !dealIntro && (
+    <SeatSheet state={shown} seat={lookAt} title={seatTitle(lookAt)} name={seatCalled} onClose={() => setLookAt(null)} />
+  );
+
   // The table itself: 3D (walls, standing hands, throws in front of each player) or the flat rows.
   const table = in3d ? (
-    <div className={`relative h-full ${awaiting ? 'cursor-pointer' : ''}`} onClick={awaiting ? takeFromWall : undefined}>
+    <div className="relative h-full">
       <Table3D
         state={shown}
         dice={dice}
@@ -395,11 +414,14 @@ export function GameBoard({
         hideFlowers={dealIntro && intro.step !== 'flowers'}
         raise={claimCover}
         animate={!instant}
+        onDraw={takeFromWall}
+        onSeat={setLookAt}
         onFail={() => setNoWebgl(true)}
       >
         {splash}
       </Table3D>
       {dealCard}
+      {seatSheet}
     </div>
   ) : (
     <div className="h-full table-frame">
@@ -422,7 +444,7 @@ export function GameBoard({
               />
               <div ref={rowsRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pb-1">
                 {[rightSeat, acrossSeat, leftSeat, hs].map(seat => (
-                  <PlayerRow key={seat} state={shown} seat={seat} title={seatTitle(seat)} short={seatCalled(seat)} lastIdx={lastIdx} />
+                  <PlayerRow key={seat} state={shown} seat={seat} title={seatTitle(seat)} short={seatCalled(seat)} lastIdx={lastIdx} onOpen={() => { haptics.tap(); setLookAt(seat); }} />
                 ))}
               </div>
             </>
@@ -431,6 +453,7 @@ export function GameBoard({
         </div>
         {splash()}
         {dealCard}
+        {seatSheet}
      </div>
     </div>
   );
@@ -446,8 +469,8 @@ export function GameBoard({
         </>
       );
     }
+    if (awaiting) return <span>{statusText ?? 'Your turn'}. Tap the glowing stack in the wall to draw a tile.</span>;
     if (statusText) return <span>{statusText}</span>;
-    if (awaiting) return <span>Your turn. Tap the glowing stack in the wall to draw a tile.</span>;
     const urgent = canAct && (canTsumo || kongActions.length > 0);
     if (tip && !urgent) {
       return (
@@ -464,8 +487,9 @@ export function GameBoard({
   const btn = 'h-9 min-w-[72px] px-3.5 rounded-lg text-[14px] font-bold active:scale-95 shadow-lg';
   const actions = (
     <>
+      {order && !awaiting && <button onClick={() => { haptics.tap(); setSelected(null); setOrder(null); }} className="h-9 rounded-lg border border-amber-200/30 bg-black/45 px-3 text-[13px] font-semibold text-amber-100 active:scale-95">Sort</button>}
       {awaiting && <button onClick={takeFromWall} className={`${btn} btn-primary anim-pop`}>Draw</button>}
-      {canAct && selected && <button onClick={() => throwTile(selected.tile)} className={`${btn} btn-primary anim-pop`}>Throw</button>}
+      {canAct && selected && <button onClick={() => throwTile(selected.tile, selected.idx)} className={`${btn} btn-primary anim-pop`}>Throw</button>}
       {canAct && kongActions.map((a, i) => (
         <button key={i} onClick={() => { if (a.type === 'declare_kong') { haptics.select(); onDeclareKong(a.tile); } }} className={`${btn} bg-amber-600 text-white`}>Kong{kongActions.length > 1 && a.type === 'declare_kong' ? ` ${tileName(a.tile)}` : ''}</button>
       ))}
@@ -500,7 +524,10 @@ export function GameBoard({
 
   const hand = (
     <TileRow
-      tiles={myTiles}
+      tiles={arranged}
+      sortTiles={false}
+      animateEntrance={!order}
+      onMove={dealIntro ? undefined : rearrange}
       onTileClick={canAct ? handleTileClick : undefined}
       onThrow={canAct ? throwTile : undefined}
       selectedTiles={canAct && selected ? new Set([selected.idx]) : undefined}
@@ -532,6 +559,8 @@ export function GameBoard({
       net={Math.round(net[seat] * 100) / 100}
       purse={purse}
       change={live.pays ? live.pays.units[seat] * base : undefined}
+      flowers={dealIntro && intro.step !== 'flowers' ? 0 : shown.flowers[seat].length}
+      onOpen={() => { haptics.tap(); setLookAt(seat); }}
       className={className}
     />
   );
@@ -570,11 +599,12 @@ export function GameBoard({
         <div className={`absolute inset-x-0 bottom-[112px] ${in3d ? 'top-0' : 'top-12 px-2'}`}>{table}</div>
         <div className="absolute inset-x-0 top-1 z-20 flex items-start justify-between safe-x pointer-events-none [&>*]:pointer-events-auto">
           <div className="flex items-center gap-1.5">{plate(leftSeat)}<div className="flex gap-1">{controls}</div></div>
+          {!in3d && <span className="self-center truncate px-1 text-[11px] font-semibold text-amber-100/85">{WIND_CHARS[state.prevailingWind]} {WIND_EN[state.prevailingWind]} round · 庄 {seatCalled(state.dealerSeat)}</span>}
           <div className="flex items-center gap-1.5">{plate(acrossSeat)}{plate(rightSeat)}</div>
         </div>
         {in3d && (
           <div className="pointer-events-none absolute inset-x-0 bottom-[114px] z-10 flex items-end justify-between safe-x">
-            {plate(hs)}
+            {plate(hs, 'seat-plate-slim pointer-events-auto')}
             <span className="rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-amber-100">{roundInfo}</span>
           </div>
         )}
@@ -597,20 +627,22 @@ export function GameBoard({
       <div className="relative flex-1 min-h-0">{table}</div>
       <div ref={railRef} className="table-rail px-1.5 pt-1.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 0.5rem)' }}>
         <div className="min-h-[44px] mb-1.5 flex flex-col justify-center">{stripRow}</div>
-        <div className="flex justify-center min-h-[140px] items-end"><div style={{ maxWidth: firstRow(myTiles) * 50 }}>{hand}</div></div>
+        <div className="flex justify-center min-h-[140px] items-end"><div style={{ maxWidth: (order ? Math.max(Math.ceil(arranged.length / 2), arranged.length > 7 ? 0 : 7) : firstRow(myTiles)) * 50 }}>{hand}</div></div>
       </div>
       {overlays}
     </div>
   );
 }
 
-function DealCard({ step, state, dice, ready, last, names, onNext, onSkip }: {
+function DealCard({ step, state, dice, ready, last, names, auto, onNext, onSkip }: {
   step: ReturnType<typeof useDealIntro>['step'];
   state: GameState;
   dice: { a: number; b: number };
   ready: boolean;
   last: boolean;
   names: string[];
+  /** Online: it moves on by itself, so keep the words short. */
+  auto: boolean;
   onNext: () => void;
   onSkip: () => void;
 }) {
@@ -619,12 +651,20 @@ function DealCard({ step, state, dice, ready, last, names, onNext, onSkip }: {
   const bs = breakSeat(dice, state.dealerSeat);
   const where = bs === hs ? 'your wall' : bs === (hs + 1) % 4 ? 'the wall on your right' : bs === (hs + 2) % 4 ? 'the wall opposite you' : 'the wall on your left';
   const dealerIsYou = state.dealerSeat === hs;
-  const copy: Record<typeof step, { title: string; body: string }> = {
+  const banker = dealerIsYou ? 'You are' : `${names[state.dealerSeat]} is`;
+  const round = `${WIND_EN[state.prevailingWind]} round (${WIND_CHARS[state.prevailingWind]}). ${banker} the dealer (庄).`;
+  const short: Record<typeof step, { title: string; body: string }> = {
+    build: { title: 'Building the wall', body: round },
+    dice: { title: 'Rolling the dice', body: `${dealerIsYou ? 'You roll' : `${names[state.dealerSeat]} rolls`} ${dice.a} and ${dice.b}, so ${d}. That splits ${where}.` },
+    deal: { title: 'Dealing', body: 'Four tiles at a time from the split, then one more each. The dealer takes 14 and throws first.' },
+    flowers: { title: 'Flowers and animals', body: 'They go face up, and each is replaced from the back of the wall. Tap a player to see theirs.' },
+  };
+  const long: Record<typeof step, { title: string; body: string }> = {
     build: {
       title: 'Building the wall',
-      body: totalTiles(state) === 148
-        ? 'Each player stacks tiles two high in a wall in front of them. East and West build 19 stacks, South and North build 18. Yours is the one nearest you.'
-        : 'Each player stacks tiles two high in a wall of 18 stacks in front of them. Yours is the one nearest you.',
+      body: round + (totalTiles(state) === 148
+        ? ' Each player stacks tiles two high in a wall in front of them. East and West build 19 stacks, South and North build 18. Yours is the one nearest you.'
+        : ' Each player stacks tiles two high in a wall of 18 stacks in front of them. Yours is the one nearest you.'),
     },
     dice: {
       title: 'Rolling the dice',
@@ -636,22 +676,23 @@ function DealCard({ step, state, dice, ready, last, names, onNext, onSkip }: {
     },
     flowers: {
       title: 'Flowers and animals',
-      body: 'Bonus tiles never stay in your hand. Each one goes face up beside you, and you take a replacement from the other end of the wall, behind the split.',
+      body: 'Bonus tiles never stay in your hand. Each one goes face up beside you, and you take a replacement from the other end of the wall, behind the split. Tap a player to see what they have. Your own tiles you can drag sideways into any order.',
     },
   };
+  const copy = auto ? short : long;
   return (
     <div className="w-full max-w-[430px] rounded-xl bg-surface border border-line px-3 py-2 shadow-2xl anim-pop" role="status" aria-live="polite">
       {step === 'dice' && <div className="mb-1.5 flex justify-center gap-3"><DiceFace value={dice.a} /><DiceFace value={dice.b} /></div>}
       <p className="text-[13px] leading-snug text-ink"><span className="font-semibold text-accent">{copy[step].title}. </span>{copy[step].body}</p>
       <div className="mt-1.5 flex gap-2">
         <button onClick={onSkip} className="h-9 px-3 rounded-lg text-[13px] text-mute active:scale-95">Skip</button>
-        <button
+        {!auto && <button
           onClick={onNext}
           disabled={!ready}
           className="flex-1 h-9 btn-primary rounded-lg text-[13px] font-semibold active:scale-[0.98] disabled:opacity-40"
         >
           {last ? 'Start playing' : 'Next'}
-        </button>
+        </button>}
       </div>
     </div>
   );

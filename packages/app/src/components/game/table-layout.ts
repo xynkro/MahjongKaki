@@ -2,7 +2,7 @@
 // tiles are as big as the space allows. Pure: three/table.ts draws it, Table3D feeds it.
 // World units are CSS pixels at the middle of the table: x right, y up, z towards you.
 import { type GameState } from '@mahjongkaki/game';
-import { tileToIndex, FLOWER_WIND_MAP, SEASON_WIND_MAP, type BonusTile } from '@mahjongkaki/engine';
+import { tileToIndex, FLOWER_WIND_MAP, SEASON_WIND_MAP, type BonusTile, type Wind } from '@mahjongkaki/engine';
 import { wallLayout, seatWindOf, type Dice } from './Wall';
 
 export const TILT = (32 * Math.PI) / 180; // camera lean from straight down
@@ -30,7 +30,11 @@ export interface Piece extends Pose {
 
 export interface Rect { x0: number; y0: number; x1: number; y1: number }
 export interface View { w: number; h: number; compact: boolean; /** Notch insets, sideways. */ padL: number; padR: number }
-export interface TableLayout { pieces: Piece[]; /** Each seat's spot on screen, px from the top left. */ anchors: { x: number; y: number }[]; throwWidth: number; /** The stack to draw from. */ next: { x: number; y: number } }
+/** Not a tile: the wind marker in front of whoever dealt first, and the banker's disc. s = width. */
+export interface Marker { kind: 'wind' | 'dealer'; seat: number; wind: Wind; x: number; z: number; s: number }
+/** Every match starts with seat 0 dealing, and the round's wind moves on when the deal comes back to them. */
+export const FIRST_DEALER = 0;
+export interface TableLayout { pieces: Piece[]; markers: Marker[]; /** Each seat's spot on screen, px from the top left. */ anchors: { x: number; y: number }[]; throwWidth: number; /** The stack to draw from. */ next: { x: number; y: number } }
 
 const FLOWERS = ['plum', 'orchid', 'chrysanthemum', 'bamboo_flower'] as const;
 const SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const;
@@ -188,6 +192,14 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
       }
     }
   });
+  // Each seat keeps a strip beside its own sets for its markers.
+  const MARK = compact ? 26 : 30;
+  const marks = [0, 1, 2, 3].map(seat => (['wind', 'dealer'] as const).filter(k => seat === (k === 'wind' ? FIRST_DEALER : state.dealerSeat)));
+  const markers: Marker[] = [];
+  const mark = (seat: number, r: Rect, dir: 1 | -1, s = MARK) => marks[seat].forEach((kind, i) => markers.push({
+    kind, seat, wind: state.prevailingWind, s,
+    x: (dir === 1 ? r.x0 + MARK / 2 : r.x1 - MARK / 2) + dir * i * (MARK + 4), z: (r.y0 + r.y1) / 2,
+  }));
   const fromWall: Pose = { ...next, rx: Math.PI, ry: 0, s: wallS };
 
   for (const side of sides) {
@@ -215,6 +227,8 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
       const r = toWorld(v, side === 'top'
         ? { x0: midL, x1: midR, y0: topShownY, y1: topShownY + 30 }
         : { x0: compact ? edge : v.padL + edge, x1: w - (compact ? edge : v.padR + 60), y0: low - mineH, y1: low - 2 });
+      const taken = marks[seat].length * (MARK + 4);
+      if (taken) { mark(seat, r, side === 'top' ? -1 : 1, compact && side === 'top' ? 21 : MARK); if (side === 'top') r.x1 -= taken + 4; else r.x0 += taken + 4; }
       const width = (s: number) => melds.length * (3 * (s + 1) + s * 0.35) + bonus.length * (s + 1);
       let s = side === 'top' ? (compact ? 20 : showS) : compact ? 30 : 31;
       while (s > 10 && width(s) > r.x1 - r.x0) s -= 0.5;
@@ -228,7 +242,9 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
     } else {
       // Three across beside their wall: one set a row, then flowers.
       const rows = [...melds, ...Array.from({ length: Math.ceil(bonus.length / 3) }, (_, i) => bonus.slice(i * 3, i * 3 + 3))];
-      const yEnd = Math.min(y1, y0 + 6 + rows.length * (showS * LONG * C + GAP)); // no deeper than they need: the far end is wider
+      const foot = marks[seat].length ? y1 - MARK - 4 : y1; // the markers sit at the near end
+      if (marks[seat].length) mark(seat, toWorld(v, side === 'left' ? { x0: inL + 2, x1: midL - 2, y0: foot, y1 } : { x0: midR + 2, x1: inR - 2, y0: foot, y1 }), side === 'left' ? 1 : -1);
+      const yEnd = Math.min(foot, y0 + 6 + rows.length * (showS * LONG * C + GAP)); // no deeper than they need: the far end is wider
       const r = toWorld(v, side === 'left'
         ? { x0: inL + 2, x1: midL - 2, y0, y1: yEnd } : { x0: midR + 2, x1: inR - 2, y0, y1: yEnd });
       const s = Math.min((r.x1 - r.x0 - 2 * GAP) / 3, ((r.y1 - r.y0) / Math.max(1, rows.length) - GAP) / LONG);
@@ -270,5 +286,5 @@ export function layoutTable(state: GameState, v: View, o: Options): TableLayout 
   anchors[sideSeat.top] = { x: w / 2, y: 50 };
   anchors[sideSeat.left] = { x: L + 90, y: h / 2 };
   anchors[sideSeat.right] = { x: R - 90, y: h / 2 };
-  return { pieces, anchors, throwWidth, next: toScreen(v, next) };
+  return { pieces, markers, anchors, throwWidth, next: toScreen(v, next) };
 }

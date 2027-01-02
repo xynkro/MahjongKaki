@@ -94,6 +94,23 @@ describe.each([
     expect(throwWidth).toBeGreaterThanOrEqual(minThrow);
   });
 
+  it('puts the wind marker at the first dealer and the disc at the dealer, clear of every tile', () => {
+    for (const dealerSeat of [0, 1, 2, 3]) for (const humanSeat of [0, 1, 2, 3]) {
+      const g = { ...full, dealerSeat, humanSeat, prevailingWind: 'south' as const };
+      const t = layoutTable(g, v, { dice: { a: 3, b: 4 }, handCount: s => full.hands[s].length, lastIdx: -1 });
+      expect(t.markers.map(m => [m.kind, m.seat, m.wind]).sort()).toEqual([['dealer', dealerSeat, 'south'], ['wind', 0, 'south']]);
+      const boxes = t.markers.map(m => { const at = toScreen(v, { x: m.x, y: 0, z: m.z }), r = m.s / 2; return { x0: at.x - r, x1: at.x + r, y0: at.y - r * 0.9, y1: at.y + r * 0.9 }; });
+      for (const b of boxes) {
+        expect(b.x0).toBeGreaterThan(0); expect(b.x1).toBeLessThan(v.w); expect(b.y0).toBeGreaterThan(0); expect(b.y1).toBeLessThan(v.h + 1);
+        for (const p of t.pieces) {
+          if (p.key[0] === 'h') continue;
+          const o = box(v, p);
+          expect(Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0) > 2 && Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0) > 2, `${p.key} dealer ${dealerSeat} you ${humanSeat}`).toBe(false);
+        }
+      }
+    }
+  });
+
   it('keeps every face on screen and off the other faces', () => {
     const boxes = faces.map(p => ({ key: p.key, ...box(v, p) }));
     for (const b of boxes) {

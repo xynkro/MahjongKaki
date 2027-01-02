@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { type RulesConfig } from '@mahjongkaki/engine';
 import { useRules, setRule, resetRules } from '../lib/settings';
 import { SoundOptions } from './SoundOptions';
@@ -6,14 +6,17 @@ import { useDisplay, setDisplay } from '../lib/display';
 import { haptics, sound, setHapticsEnabled, hapticsEnabled } from '../lib/haptics';
 import { useTheme, setTheme } from '../lib/theme';
 
+const RowLabel = createContext<string | undefined>(undefined);
+
 export function Row({ label, desc, children }: { label: string; desc?: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <div className="flex items-center justify-between gap-3 py-2">
+    <div role="group" aria-labelledby={id} className="flex items-center justify-between gap-3 py-2">
       <div className="min-w-0">
-        <div className="text-sm text-slate-200">{label}</div>
+        <div id={id} className="text-sm text-slate-200">{label}</div>
         {desc && <div className="text-xs text-slate-500 leading-snug">{desc}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="shrink-0"><RowLabel.Provider value={id}>{children}</RowLabel.Provider></div>
     </div>
   );
 }
@@ -23,11 +26,12 @@ export function Toggle({ value, onChange }: { value: boolean; onChange: (v: bool
     <button
       role="switch"
       aria-checked={value}
+      aria-labelledby={useContext(RowLabel)}
       onClick={() => { haptics.select(); onChange(!value); }}
       className={`relative h-7 w-12 rounded-full transition-colors ${value ? 'bg-emerald-600' : 'bg-slate-700'}`}
     >
       <span
-        className={`absolute top-0.5 h-6 w-6 rounded-full bg-slate-100 transition-transform ${value ? 'translate-x-[22px]' : 'translate-x-0.5'}`}
+        className={`absolute left-0 top-0.5 h-6 w-6 rounded-full bg-slate-100 transition-transform ${value ? 'translate-x-[22px]' : 'translate-x-0.5'}`}
       />
     </button>
   );
@@ -41,6 +45,7 @@ export function Segmented<T extends string | number | null>({
       {options.map(o => (
         <button
           key={String(o.value)}
+          aria-pressed={value === o.value}
           onClick={() => { haptics.select(); onChange(o.value); }}
           className={`min-h-[36px] px-3 rounded-lg text-sm font-medium transition-colors ${
             value === o.value ? 'seg-on' : 'seg-off'
@@ -57,9 +62,9 @@ export function Stepper({ value, min, max, onChange }: { value: number; min: num
   const step = (d: number) => { const n = Math.max(min, Math.min(max, value + d)); if (n !== value) { haptics.tap(); onChange(n); } };
   return (
     <div className="flex items-center gap-3">
-      <button onClick={() => step(-1)} className="h-9 w-9 rounded-lg bg-slate-700 text-slate-200 text-lg active:bg-slate-600">−</button>
+      <button aria-label="Less" onClick={() => step(-1)} className="h-9 w-9 rounded-lg bg-slate-700 text-slate-200 text-lg active:bg-slate-600">−</button>
       <span className="w-6 text-center text-base font-semibold text-amber-400">{value}</span>
-      <button onClick={() => step(1)} className="h-9 w-9 rounded-lg bg-slate-700 text-slate-200 text-lg active:bg-slate-600">+</button>
+      <button aria-label="More" onClick={() => step(1)} className="h-9 w-9 rounded-lg bg-slate-700 text-slate-200 text-lg active:bg-slate-600">+</button>
     </div>
   );
 }
@@ -169,10 +174,10 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
             <Row label="Coach in games" desc="On your turn against the AI, suggests a tile to throw and says why.">
               <Toggle value={display.coach} onChange={v => setDisplay('coach', v)} />
             </Row>
-            <Row label="Draw tiles yourself" desc="On your turn against the AI, tap the wall to take your tile, as you would at a real table.">
+            <Row label="Draw tiles yourself" desc="On your turn, tap the wall to take your tile, as you would at a real table.">
               <Toggle value={display.drawYourself} onChange={v => setDisplay('drawYourself', v)} />
             </Row>
-            <Row label="Show the deal" desc="At the start of each hand against the AI: the wall being built, the dice roll, and the tiles dealt out.">
+            <Row label="Show the deal" desc="At the start of each hand: the wall being built, the dice roll, and the tiles dealt out.">
               <Toggle value={display.showDeal} onChange={v => setDisplay('showDeal', v)} />
             </Row>
             <Row label="Play money" desc="Games against the AI use pretend money, so you can see who is winning and losing. Off: points. Nothing real is ever paid.">

@@ -461,14 +461,20 @@
   border-radius: 20px; background: linear-gradient(rgba(44, 20, 12, 0.94), rgba(22, 9, 5, 0.94));
   box-shadow: inset 0 0 0 1px rgba(244, 199, 106, 0.35), 0 3px 10px rgba(0, 0, 0, 0.45);
 }
+/* The banker's disc, the same one that sits on the table. */
+.seat-banker {
+  position: absolute; z-index: 2; left: 21px; top: -4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  background: #e0ad3a; color: #7d130b; font-size: 13px; font-weight: 800; line-height: 1; box-shadow: 0 0 0 1.5px #3a1208, 0 2px 5px rgba(0, 0, 0, 0.5);
+}
+.seat-plate-tall .seat-banker { left: auto; right: 4px; top: 4px; width: 24px; height: 24px; font-size: 15px; }
 .seat-plate-tall { height: 66px; flex-direction: column; gap: 1px; padding: 2px 2px 3px; border-radius: 12px; text-align: center; }
 .seat-plate-tall > div:last-of-type { width: 100%; }
 .seat-plate-tall > div:last-of-type > div { justify-content: center; }
 .seat-plate-tall .seat-face { width: 30px; height: 30px; }
-/* No room for two amounts upright: what they hold turns green when up, red when down. */
-.seat-plate-tall .seat-net { display: none; }
-.seat-plate-tall .seat-up { color: #7fe0ae; }
-.seat-plate-tall .seat-down { color: #f7a79b; }
+/* No room for two amounts upright, or beside the markers sideways: what they hold turns green when up, red when down. */
+:is(.seat-plate-tall, .seat-plate-slim) .seat-net { display: none; }
+:is(.seat-plate-tall, .seat-plate-slim) .seat-up { color: #7fe0ae; }
+:is(.seat-plate-tall, .seat-plate-slim) .seat-down { color: #f7a79b; }
 .seat-plate-on { box-shadow: inset 0 0 0 2px #f4c76a, 0 0 16px rgba(244, 199, 106, 0.65); }
 .seat-face {
   flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;

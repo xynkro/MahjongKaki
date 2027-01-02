@@ -9,8 +9,7 @@ import { connectFirestoreEmulator, disableNetwork, doc, enableNetwork, initializ
 import * as lite from 'firebase/firestore/lite';
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import type { GameAction } from '@mahjongkaki/game';
-import type { RulesConfig } from '@mahjongkaki/engine';
-import type { SeatView } from '@mahjongkaki/online';
+import type { RoomSetup, SeatView } from '@mahjongkaki/online';
 
 // Public by design: access is controlled by firestore.rules and the Cloud Functions.
 const app = initializeApp({
@@ -69,9 +68,10 @@ async function call<T>(name: string, data: object): Promise<T> {
 
 export interface Seated { code: string; seat: number }
 
-export const createRoom = (name: string, rules: RulesConfig) => call<Seated>('createRoom', { name, rules });
+export const createRoom = (name: string, setup: RoomSetup) => call<Seated>('createRoom', { name, ...setup });
 export const joinRoom = (code: string, name: string) => call<Seated>('joinRoom', { code, name });
-export const startRoom = (code: string) => call<unknown>('startRoom', { code });
+export const setupRoom = (code: string, setup: RoomSetup) => call<{ applied: boolean }>('setupRoom', { code, setup });
+export const startRoom = (code: string, setup?: RoomSetup) => call<unknown>('startRoom', { code, setup });
 /** `seq` is the frame the move was made on; the server refuses it if the game has moved on. */
 export const playMove = (code: string, action: GameAction, seq: number) => call<{ applied: boolean }>('playMove', { code, action, seq });
 export const tickRoom = (code: string) => call<{ applied: boolean }>('tickRoom', { code });

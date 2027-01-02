@@ -95,7 +95,7 @@ export function LegalSheet({ open, onClose }: { open: boolean; onClose: () => vo
               <strong className="text-amber-400">Play with friends</strong> is the one exception. The nickname you
               choose, your moves, and an anonymous ID go through Google Firebase servers in Singapore so the game can
               run. The room is deleted automatically within about two days of its last move. Online games use points
-              only and are not for playing for money.
+              or, if the host chooses, pretend money. Nothing is paid, and they are not for playing for money.
             </p>
             <p className="text-slate-400 text-xs">
               Clearing your browser's site data, or uninstalling, removes everything. There is no cloud backup.

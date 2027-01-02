@@ -1,7 +1,8 @@
 // The server-side rules of an online table: who is seated, whose decision the
 // game is waiting on, and what happens when that decision comes in or times out.
 // Pure (the clock is passed in), so a whole match can be played in a unit test.
-// Points only: this module has no notion of money, and never should.
+// Points only: this module has no notion of money, and never should. A room's stake is a label that
+// phones use to show the points as pretend money (see setup.ts).
 
 import {
   type ClaimAction, type GameAction, type GameState, type MatchProgress, type SeatTotals,
@@ -16,6 +17,9 @@ export const RESULT_MS = 45_000;
 // How long a client shows each frame; the turn clock starts after the replay.
 export const FRAME_MS = 900;
 const MAX_FRAMES = 24;
+// How long phones have to show the wall, the dice and the deal. Every clock starts after it, so
+// nobody loses time by watching, and nobody has to wait for someone who is.
+export const DEAL_MS = 13_000;
 
 export const POINTS: StakeConfig = { label: 'points', base: 1, doubled: 2 };
 
@@ -34,6 +38,11 @@ export interface Table {
   hostUid: string;
   difficulty: 'easy' | 'medium' | 'hard' | 'expert';
   rules: RulesConfig;
+  /** See RoomSetup. Missing on rooms made before 2 Jan 2027: points. */
+  stakeIndex?: number;
+  /** This hand's roll, so every phone breaks the same wall, and when the deal stops showing. */
+  dice?: { a: number; b: number };
+  dealUntil?: number;
   progress: MatchProgress;
   game: GameState | null;
   // Decisions already in for the current claim window. null = passed.
@@ -54,13 +63,14 @@ function aiSeat(seat: number): Player {
 
 const isLive = (p: Player) => p.uid !== null && !p.away;
 
-export function newTable(hostUid: string, hostName: string, rules: RulesConfig, difficulty: Table['difficulty'] = 'medium'): Table {
+export function newTable(hostUid: string, hostName: string, rules: RulesConfig, difficulty: Table['difficulty'] = 'medium', stakeIndex = -1): Table {
   return {
     stage: 'lobby',
     players: [{ uid: hostUid, name: hostName, away: false, ready: false }, aiSeat(1), aiSeat(2), aiSeat(3)],
     hostUid,
     difficulty,
     rules,
+    stakeIndex,
     progress: { dealerSeat: 0, prevailingWind: 'east', handNo: 1, dealerStreak: 0, totals: [0, 0, 0, 0] },
     game: null,
     votes: {},
@@ -98,7 +108,8 @@ function dealHand(table: Table, now: number): TableResult {
   const game = createGame(0, dealerSeat, prevailingWind, table.rules);
   game.roundNumber = handNo;
   const players = table.players.map(p => ({ ...p, ready: false }));
-  return settle({ ...table, stage: 'playing', players, game, votes: {}, deltas: null }, now, [game]);
+  const dice = { a: 1 + Math.floor(Math.random() * 6), b: 1 + Math.floor(Math.random() * 6) };
+  return settle({ ...table, stage: 'playing', players, game, votes: {}, deltas: null, dice, dealUntil: now + DEAL_MS }, now, [game]);
 }
 
 export function startMatch(table: Table, now: number): TableResult {
@@ -178,7 +189,7 @@ function finalise(table: Table, frames: GameState[], now: number): TableResult {
   const replay = kept.length * FRAME_MS;
   let deadline: number | null = null;
   if (table.stage === 'result') deadline = now + replay + RESULT_MS;
-  else if (table.stage === 'playing') deadline = now + replay + (table.game!.phase === 'claim' ? CLAIM_MS : TURN_MS);
+  else if (table.stage === 'playing') deadline = Math.max(now, table.dealUntil ?? 0) + replay + (table.game!.phase === 'claim' ? CLAIM_MS : TURN_MS);
   return { table: { ...table, deadline, seq: table.seq + kept.length }, frames: kept };
 }
 

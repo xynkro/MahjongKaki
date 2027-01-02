@@ -52,9 +52,24 @@ assert.equal(lobby.players[2].isAi, true);
 assert.equal((await b.call('joinRoom', { code: room, name: 'Benny' })).seat, 1);
 assert.equal((await view(a, room, 0)).players[1].name, 'Benny');
 
+// The host sets the room up; everyone sees it; nobody else can change it
+assert.equal(lobby.setup.rules.taiCap, 6);
+assert.equal((await a.call('setupRoom', { code: room, setup: { rules: { minTai: 0, taiCap: null }, stakeIndex: 4 } })).applied, true);
+assert.equal((await b.call('setupRoom', { code: room, setup: { stakeIndex: 0 } })).applied, false);
+const chosen = (await view(b, room, 1)).setup;
+assert.deepEqual([chosen.rules.minTai, chosen.rules.taiCap, chosen.stakeIndex], [0, null, 4]);
+
 // Only the host starts
 await b.call('startRoom', { code: room }).then(() => assert.fail(), e => assert.equal(code(e), 'functions/permission-denied'));
-await a.call('startRoom', { code: room });
+await a.call('startRoom', { code: room, setup: { rules: { minTai: 1 } } });
+{
+  const [va, vb] = [await view(a, room, 0), await view(b, room, 1)];
+  assert.equal(va.frames[0].game.rules.minTai, 1);
+  assert.equal(va.setup.stakeIndex, 4);
+  assert.deepEqual(va.dice, vb.dice);
+  assert.ok(va.dealUntil > va.serverNow && va.deadline > va.dealUntil);
+}
+assert.equal((await a.call('setupRoom', { code: room, setup: { stakeIndex: 0 } })).applied, false, 'too late once dealt');
 
 // Late joiner is turned away; a stranger can't read anything
 await stranger.call('joinRoom', { code: room, name: 'Late' }).then(() => assert.fail(), e => assert.equal(code(e), 'functions/failed-precondition'));

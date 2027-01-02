@@ -4,13 +4,31 @@ import { GameBoard } from '../game/GameBoard';
 import { ClaimOverlay } from '../game/ClaimOverlay';
 import { RoundResult } from '../game/RoundResult';
 import { Scoreboard, points } from '../game/Scoreboard';
+import { HouseRules, ROOM_RULES, RulesSummary, SHOOTER_MODES } from '../game/HouseRules';
+import { OptionsSheet } from '../game/OptionsSheet';
+import { STAKE_PRESETS, formatCurrency as money } from '@mahjongkaki/engine';
+import { ALL_PROFILES } from '@mahjongkaki/ai';
+import { cleanSetup, type RoomSetup } from '@mahjongkaki/online';
 import { haptics } from '../../lib/haptics';
 import { getRules } from '../../lib/settings';
 import { consumeLinkedRoom, peekLinkedRoom, roomLink, savedRoom, saveRoom } from '../../lib/room-link';
-import { createRoom, finishMatch, friendlyError, joinRoom, leaveRoom, readyUp, startRoom } from '../../lib/online-client';
+import { createRoom, finishMatch, friendlyError, joinRoom, leaveRoom, readyUp, setupRoom, startRoom } from '../../lib/online-client';
 import { useSeat } from './useSeat';
 
 const NAME_KEY = 'mk_nick';
+const SETUP_KEY = 'mk_room_setup';
+
+/** What you hosted with last time; your own house rules the first time. */
+function savedSetup(): RoomSetup {
+  const mine = { rules: getRules() };
+  try {
+    const last = JSON.parse(localStorage.getItem(SETUP_KEY) ?? 'null');
+    if (!last) return cleanSetup(mine);
+    // Only what the lobby can change is remembered, so a later change in Settings still counts.
+    const kept = Object.fromEntries(ROOM_RULES.filter(k => last.rules && k in last.rules).map(k => [k, last.rules[k]]));
+    return cleanSetup({ ...last, rules: { ...mine.rules, ...kept } });
+  } catch { return cleanSetup(mine); }
+}
 
 function savedName(): string {
   try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; }
@@ -79,7 +97,7 @@ export function OnlinePlay() {
       <div>
         <h2 className="page-title">Play with friends</h2>
         <div className="page-title-rule" />
-        <p className="mt-2 text-mute">A private room for up to four, scored in points. AI fills empty seats.</p>
+        <p className="mt-2 text-mute">A private room for up to four. You choose the house rules and the stakes, and AI fills empty seats.</p>
       </div>
 
       <section className="card p-4 space-y-2">
@@ -122,7 +140,7 @@ export function OnlinePlay() {
       <button
         type="button"
         disabled={busy || !canName}
-        onClick={() => { haptics.success(); keepName(); void enter(async () => createRoom(name.trim(), getRules())); }}
+        onClick={() => { haptics.success(); keepName(); void enter(async () => createRoom(name.trim(), savedSetup())); }}
         className="w-full min-h-[52px] btn-gold rounded-xl text-base font-semibold disabled:opacity-40"
       >
         {busy ? 'One moment…' : 'Create a room'}
@@ -131,12 +149,23 @@ export function OnlinePlay() {
       {error && <p role="alert" className="text-sm text-red-300 text-center">{error}</p>}
 
       <p className="text-xs text-slate-500 leading-relaxed">
-        Points only, for fun. Nothing here is money, and it isn&apos;t for playing for money.
+        Just for fun. Scores are points or pretend money, nothing is paid, and it isn&apos;t for playing for money.
         Your nickname and moves go through our server for this game, and are deleted automatically within about two days.
       </p>
     </div>
   );
 }
+
+/** What a 1-tai win off a throw costs at this stake, as calculatePayout works it out. */
+function oneTai(base: number, mode: RoomSetup['rules']['shooterMode'], inPoints: boolean): string {
+  const cost = (n: number) => (inPoints ? `${n} ${n === 1 ? 'point' : 'points'}` : money(n));
+  const unit = base * 2;
+  if (mode === 'shooterPaysAll') return `A 1-tai win costs the shooter ${cost(unit * 4)} and the others nothing. Each extra tai doubles it.`;
+  const [thrower, others] = mode === 'halfShooter' ? [3, 0.5] : [2, 1];
+  return `A 1-tai win costs the shooter ${cost(unit * thrower)} and the others ${cost(unit * others)} each. Each extra tai doubles it.`;
+}
+
+const LEVEL = { easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' };
 
 function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () => void }) {
   const s = useSeat(code, seat);
@@ -145,6 +174,26 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
   const [readyError, setReadyError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null); // the new nickname being typed, or null
   const { view, game } = s;
+  const [options, setOptions] = useState(false);
+  const [editRules, setEditRules] = useState(false);
+  const [setup, setSetup] = useState<RoomSetup | null>(null); // the host's choices; null until they change one
+  const sending = useRef<RoomSetup | null>(null);
+
+  // One at a time and always the latest, so quick taps can't land out of order.
+  const choose = (next: RoomSetup) => {
+    setSetup(next);
+    try { localStorage.setItem(SETUP_KEY, JSON.stringify(next)); } catch { /* chosen again next time */ }
+    const idle = sending.current === null;
+    sending.current = next;
+    if (!idle) return;
+    void (async () => {
+      for (let sent: RoomSetup | null = null; sent !== sending.current;) {
+        sent = sending.current!;
+        await setupRoom(code, sent).catch(() => { /* Start sends them again */ });
+      }
+      sending.current = null;
+    })();
+  };
 
   useEffect(() => { if (s.lost) onLeft(); }, [s.lost]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSent(false); }, [view?.progress.handNo, view?.stage]);
@@ -161,6 +210,14 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
 
   const me = view.players[seat];
   const names = view.players.map((p, i) => (i === seat ? 'You' : p.name));
+  // The room scores in points. With a stake, show them as that much pretend money.
+  // Once dealt, only the server's word counts: a late change here never reached it.
+  const room = (view.stage === 'lobby' ? setup : null) ?? view.setup ?? cleanSetup(null);
+  const inPoints = room.stakeIndex < 0;
+  const base = inPoints ? 1 : STAKE_PRESETS[room.stakeIndex].base;
+  const worth = (n: number) => Math.round(n * base * 100) / 100;
+  const progress = { ...view.progress, totals: view.progress.totals.map(worth) as typeof view.progress.totals, humanSeat: seat };
+  const scoring = { amount: inPoints ? points : undefined, stakeBase: base, names };
 
   const leaveDialog = confirmLeave && (
     <div className="app-full z-50 flex items-center justify-center p-5 bg-black/75 backdrop-blur-sm">
@@ -233,12 +290,60 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
             </form>
           )}
         </section>
+        {me.isHost ? (
+          <fieldset disabled={sent} className="card min-w-0 p-4">
+            <h3 className="section-title mb-1">What are you playing?</h3>
+            <div className="py-2">
+              <div className="text-sm text-slate-200">Stakes</div>
+              <div className="mb-2 text-xs leading-snug text-slate-500">Pretend money, to see who is up. Nothing is ever paid.</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[{ label: 'Points' }, ...STAKE_PRESETS].map((p, i) => (
+                  <button key={p.label} type="button" aria-pressed={room.stakeIndex === i - 1} onClick={() => { haptics.select(); choose({ ...room, stakeIndex: i - 1 }); }}
+                    className={`seg min-h-[44px] px-1 text-[13px] ${room.stakeIndex === i - 1 ? 'seg-on' : 'seg-off'}`}>{p.label}</button>
+                ))}
+              </div>
+            </div>
+            <div className="py-2">
+              <div className="text-sm text-slate-200">Shooter pays</div>
+              <div className="mb-2 text-xs leading-snug text-slate-500">The shooter is whoever threw the winning tile. Half: the others pay half.</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {SHOOTER_MODES.map(m => (
+                  <button key={m.value} type="button" aria-pressed={room.rules.shooterMode === m.value} onClick={() => { haptics.select(); choose({ ...room, rules: { ...room.rules, shooterMode: m.value } }); }}
+                    className={`seg min-h-[44px] px-1 text-[13px] ${room.rules.shooterMode === m.value ? 'seg-on' : 'seg-off'}`}>{m.label}</button>
+                ))}
+              </div>
+              <p className="mt-2 text-xs leading-snug text-slate-400" aria-live="polite">{oneTai(base, room.rules.shooterMode, inPoints)}</p>
+            </div>
+            {humans < 4 && (
+              <div className="py-2">
+                <div className="mb-2 text-sm text-slate-200">How strong is the AI?</div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {ALL_PROFILES.map(p => (
+                    <button key={p.difficulty} type="button" aria-pressed={room.difficulty === p.difficulty} onClick={() => { haptics.select(); choose({ ...room, difficulty: p.difficulty }); }}
+                      className={`seg min-h-[44px] px-1 text-[13px] ${room.difficulty === p.difficulty ? 'seg-on' : 'seg-off'}`}>{LEVEL[p.difficulty]}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="pt-2 text-sm text-slate-200">House rules</div>
+            {editRules ? <HouseRules shooter={false} rules={room.rules} set={change => choose({ ...room, rules: { ...room.rules, ...change } })} /> : <RulesSummary rules={room.rules} />}
+            <button type="button" aria-expanded={editRules} onClick={() => { haptics.tap(); setEditRules(e => !e); }} className="mt-2 min-h-[44px] w-full btn-ghost rounded-xl text-sm font-medium">{editRules ? 'Done' : 'Change the house rules'}</button>
+          </fieldset>
+        ) : (
+          <section className="card p-4">
+            <h3 className="section-title mb-1">What you&apos;re playing</h3>
+            <p className="text-sm font-semibold text-slate-100">{inPoints ? 'Points' : `${STAKE_PRESETS[room.stakeIndex].label}, in pretend money`}</p>
+            <p className="text-xs text-slate-400">{oneTai(base, room.rules.shooterMode, inPoints)}</p>
+            <RulesSummary rules={room.rules} />
+            <p className="text-xs text-slate-500">The host can change these until the game starts.</p>
+          </section>
+        )}
         {s.error && <p role="alert" className="text-sm text-red-300 text-center">{s.error}</p>}
         {me.isHost ? (
           <button
             type="button"
             disabled={sent}
-            onClick={() => { haptics.success(); setSent(true); setReadyError(null); startRoom(code).catch(e => { setSent(false); setReadyError(friendlyError(e)); }); }}
+            onClick={() => { haptics.success(); setSent(true); setReadyError(null); startRoom(code, setup ?? undefined).catch(e => { setSent(false); setReadyError(friendlyError(e)); }); }}
             className="w-full min-h-[52px] btn-primary rounded-xl text-base font-semibold disabled:opacity-40"
           >
             {sent ? 'One moment…' : humans === 4 ? 'Start' : `Start with ${4 - humans} AI`}
@@ -262,7 +367,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
           </h2>
           <p className="text-slate-400 text-xs">{view.progress.handNo - 1} {view.progress.handNo === 2 ? 'hand' : 'hands'} played</p>
         </section>
-        <Scoreboard match={{ ...view.progress, humanSeat: seat }} amount={points} names={names} />
+        <Scoreboard match={progress} {...scoring} />
         <button type="button" onClick={onLeft} className="w-full min-h-[48px] btn-primary text-base font-semibold rounded-xl">Done</button>
       </div>
     );
@@ -278,10 +383,9 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
         <RoundResult
           key={view.progress.handNo}
           state={game}
-          match={{ ...view.progress, humanSeat: seat }}
-          deltas={view.deltas ?? [0, 0, 0, 0]}
-          amount={points}
-          names={names}
+          match={progress}
+          deltas={(view.deltas ?? [0, 0, 0, 0]).map(worth)}
+          {...scoring}
           waitingNote={sent || me.ready ? `Waiting for ${others.join(', ') || 'the deal'}…` : undefined}
           endLabel={me.isHost ? 'End match' : 'Leave'}
           onNextHand={() => {
@@ -321,7 +425,12 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
       )}
       <div className="flex-1 overflow-hidden">
         <GameBoard
+          key={view.progress.handNo}
           allowCoach={false}
+          dealIntro={s.dealing}
+          onDealDone={s.endDeal}
+          dice={view.dice}
+          onOptions={() => setOptions(true)}
           state={game}
           availableActions={s.actions}
           onDiscard={tile => s.move({ type: 'discard', tile })}
@@ -329,7 +438,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
           onTsumo={() => s.move({ type: 'claim', claimType: 'win', player: seat, tilesFromHand: [] })}
           onQuit={() => setConfirmLeave(true)}
           seatNames={names}
-          purse={{ totals: view.progress.totals, base: 1, points: true }}
+          purse={{ totals: progress.totals, base, points: inPoints }}
           statusText={statusText}
         />
       </div>
@@ -341,6 +450,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
           onSkip={() => s.move({ type: 'skip_claim' })}
         />
       )}
+      {options && <OptionsSheet online onClose={() => setOptions(false)} matchRules={game.rules} />}
       {leaveDialog}
     </div>
   );

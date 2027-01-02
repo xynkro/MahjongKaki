@@ -13,7 +13,7 @@ export type TableEvent =
   | { type: 'pay'; payment: InstantPayment };
 
 /** A hand nobody has played yet: its opening flowers and payments still need announcing. */
-export const isFresh = (s: GameState) => s.turnCount === 0 && s.discardLog.length === 0 && s.melds.every(m => m.length === 0);
+export const isFresh = (s: Pick<GameState, 'turnCount' | 'discardLog' | 'melds'>) => s.turnCount === 0 && s.discardLog.length === 0 && s.melds.every(m => m.length === 0);
 /** The same hand before any flower was laid out, to compare a fresh hand against. */
 export const beforeFlowers = (s: GameState): GameState => ({ ...s, flowers: [[], [], [], []] });
 
@@ -64,6 +64,18 @@ export function bonusNote(state: GameState, seat: number, b: BonusTile, name: (s
   if (me) return `${tile[0].toUpperCase()}${tile.slice(1)} is ${name(owner)}’s flower: no tai for you.${pays ? ` Get ${other} too and they pay you.` : ''}`;
   if (owner === hs) return `${name(seat)} drew your flower, ${tile}: no tai for them.${pays ? ` If they get ${other} too, you pay.` : ''}`;
   return `${name(seat)} drew ${name(owner)}’s flower, ${tile}: no tai.`;
+}
+
+/** A flower or animal in a player's collection: what it is, and what it is worth to them. */
+export function bonusLabel(state: GameState, seat: number, b: BonusTile, name: (seat: number) => string): { title: string; worth: string; scores: boolean } {
+  if (b.kind === 'animal') return { title: `${b.animal[0].toUpperCase()}${b.animal.slice(1)}`, worth: '+1 tai', scores: true };
+  const owner = bonusOwner(b, state.dealerSeat)!;
+  const scores = owner === seat || state.rules.anyFlowerScores;
+  return {
+    title: b.kind === 'flower' ? `Blue ${NUMBER[b.flower]}` : `Red ${NUMBER[b.season]}`,
+    worth: scores ? '+1 tai' : owner === state.humanSeat ? 'yours, no tai' : `${name(owner)}’s, no tai`,
+    scores,
+  };
 }
 
 /** Who pays whom for an instant payment, in one line. */

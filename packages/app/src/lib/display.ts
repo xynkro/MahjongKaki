@@ -9,11 +9,11 @@ export interface DisplayConfig {
   tooltips: boolean;
   /** Play vs AI: suggest a throw on your turn, with a one-line reason. */
   coach: boolean;
-  /** Play vs AI with pretend money on the name plates instead of points. Never used online. */
+  /** Play vs AI with pretend money on the name plates instead of points. Online, the host chooses. */
   money: boolean;
-  /** Play vs AI: on your turn, tap the wall to take your tile instead of it arriving by itself. */
+  /** On your turn, tap the wall to take your tile instead of it arriving by itself. */
   drawYourself: boolean;
-  /** Play vs AI: show the wall being built, the dice and the deal at the start of each hand. */
+  /** Show the wall being built, the dice and the deal at the start of each hand. */
   showDeal: boolean;
   /** Play: the table in perspective (walls, standing hands). Off = the flat rows view. */
   table3d: boolean;

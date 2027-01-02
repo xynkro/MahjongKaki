@@ -1,6 +1,6 @@
 // The table on screen: a WebGL scene (three/table.ts, loaded on demand) laid out to fill whatever
 // space it is given, the same table in words for screen readers, and the marker on the wall.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { type GameState } from '@mahjongkaki/game';
 import { tileToIndex, type Wind } from '@mahjongkaki/engine';
 import { tileName } from '../../lib/coach';
@@ -8,7 +8,7 @@ import { useDisplay } from '../../lib/display';
 import { prefersReducedMotion } from '../three/motion';
 import type { TableHandle } from '../three/table';
 import { type Dice } from './Wall';
-import { layoutTable, type View } from './table-layout';
+import { FIRST_DEALER, layoutTable, toScreen, type View } from './table-layout';
 
 const WIND_EN: Record<Wind, string> = { east: 'East', south: 'South', west: 'West', north: 'North' };
 
@@ -33,6 +33,10 @@ interface TableProps {
   hideFlowers?: boolean;
   /** False at instant speed: tiles jump straight to their places. */
   animate: boolean;
+  /** Your tile is waiting and you touched its stack. */
+  onDraw?: () => void;
+  /** A player's flowers or sets were touched. */
+  onSeat?: (seat: number) => void;
   /** No WebGL on this phone: the board shows the flat rows instead. */
   onFail: () => void;
   /** Name plates and effects, placed from each seat's spot on screen. */
@@ -86,12 +90,23 @@ export function Table3D(props: TableProps) {
   useEffect(() => {
     if (!layout || !handle.current) return;
     // The first picture (or a resumed hand) is simply there; only changes move.
-    handle.current.update(layout.pieces, { animate: animate && (drawnView.current === view || props.built !== undefined) && !prefersReducedMotion() });
+    handle.current.update(layout.pieces, layout.markers, { animate: animate && (drawnView.current === view || props.built !== undefined) && !prefersReducedMotion() });
     drawnView.current = view;
   }, [layout, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What you touched: the stack to draw from (with room for a thumb), or somebody's flowers and sets.
+  function touch(e: MouseEvent<HTMLDivElement>) {
+    if (!layout || !view) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const near = (p: { x: number; y: number }) => Math.hypot(p.x - (e.clientX - box.left), p.y - (e.clientY - box.top));
+    const shown = layout.pieces.filter(p => p.key[0] === 'f' || p.key[0] === 'm').map(p => ({ seat: Number(p.key[1]), d: near(toScreen(view, p)) })).sort((a, b) => a.d - b.d)[0];
+    const stack = glowNext ? near(layout.next) : Infinity;
+    if (stack < 64 && stack <= (shown?.d ?? Infinity)) props.onDraw?.();
+    else if (shown && shown.d < 30) props.onSeat?.(shown.seat);
+  }
+
   return (
-    <div className="relative w-full h-full overflow-hidden table-room">
+    <div className="relative w-full h-full overflow-hidden table-room" onClick={touch}>
       <TableSummary {...props} />
       <div ref={host} aria-hidden="true" className="absolute inset-0 table-host [&>canvas]:absolute [&>canvas]:inset-0 [&>canvas]:w-full [&>canvas]:h-full" />
       {glowNext && layout && (
@@ -114,7 +129,7 @@ function TableSummary({ state, seatName }: TableProps) {
           return (
             <li key={seat}>
               {seat === state.humanSeat ? 'You' : seatName(seat)}
-              {seat === state.dealerSeat ? ', the dealer' : ''}
+              {seat === state.dealerSeat ? ', the dealer' : ''}{seat === FIRST_DEALER ? ', first dealer' : ''}
               {state.currentPlayer === seat ? ', playing now' : ''}.
               {' '}{state.hands[seat].length} tiles in hand, {state.flowers[seat].length} flowers.
               {sets.length ? ` Shown: ${sets.join(', ')}.` : ''}

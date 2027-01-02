@@ -8,7 +8,7 @@ Agreed in interview, 10 Nov 2026. Rebuild the app around one job, with each kept
 
 - **Who:** beginners anywhere in the world. Assume they don't know Chinese characters, mahjong terms or Singapore customs.
 - **Rules:** Singapore style only (flowers, animals, tai). Every term is explained the first time it appears.
-- **Money:** points everywhere. Dollar stakes are an option in Settings, off by default and never shown in online games (App Store gambling risk).
+- **Money:** points everywhere. Dollar stakes are pretend money, always labelled as such. Since 2 Jan 2027 an online host may pick a stake too; the server still scores in points and nothing is ever paid (App Store gambling risk).
 
 ## Structure
 

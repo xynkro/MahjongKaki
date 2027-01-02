@@ -5,11 +5,10 @@ import { initializeApp } from 'firebase-admin/app';
 import { Timestamp, getFirestore, type Transaction } from 'firebase-admin/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2';
-import { DEFAULT_RULES, type RulesConfig } from '@mahjongkaki/engine';
 import type { GameAction } from '@mahjongkaki/game';
 import {
   type Table, type TableResult,
-  act, endMatch, join, leave, newTable, ready, setBack, startMatch, tick, viewFor,
+  act, cleanSetup, configure, endMatch, join, leave, newTable, ready, setBack, startMatch, tick, viewFor,
 } from '@mahjongkaki/online';
 
 initializeApp();
@@ -49,16 +48,6 @@ function nameOf(data: unknown): string {
   const name = raw.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
   if (!name) throw new HttpsError('invalid-argument', 'Enter a nickname first.');
   return name;
-}
-
-function rulesOf(data: unknown): RulesConfig {
-  const given = (data as { rules?: Partial<RulesConfig> } | null)?.rules;
-  const merged: Record<string, unknown> = { ...DEFAULT_RULES };
-  // Only known keys of the right type: this object is stored and used for scoring.
-  for (const [k, v] of Object.entries(given ?? {})) {
-    if (k in DEFAULT_RULES && typeof v === typeof (DEFAULT_RULES as unknown as Record<string, unknown>)[k]) merged[k] = v;
-  }
-  return merged as unknown as RulesConfig;
 }
 
 function randomCode(): string {
@@ -107,8 +96,8 @@ async function withTable(
 export const createRoom = onCall(opts, async req => {
   const uid = uidOf(req);
   const name = nameOf(req.data);
-  const rules = rulesOf(req.data);
-  const table = newTable(uid, name, rules);
+  const { rules, difficulty, stakeIndex } = cleanSetup(req.data);
+  const table = newTable(uid, name, rules, difficulty, stakeIndex);
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const code = randomCode();
@@ -145,9 +134,20 @@ export const startRoom = onCall(opts, async req => {
   await withTable(code, (table, now) => {
     if (table.hostUid !== uid) throw new HttpsError('permission-denied', 'Only the host can start.');
     if (table.stage !== 'lobby') return null;
-    return startMatch(table, now);
+    // The host's latest choices come with the start, in case the last setupRoom never arrived.
+    return startMatch(configure(table, uid, (req.data as { setup?: unknown }).setup)!, now);
   });
   return { ok: true };
+});
+
+export const setupRoom = onCall(opts, async req => {
+  const uid = uidOf(req);
+  const code = codeOf(req.data);
+  const applied = await withTable(code, table => {
+    const next = configure(table, uid, (req.data as { setup?: unknown }).setup);
+    return next && { table: next, frames: [] };
+  });
+  return { applied };
 });
 
 export const playMove = onCall(opts, async req => {

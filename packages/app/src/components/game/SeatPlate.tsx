@@ -25,7 +25,7 @@ export function holding(net: number, base: number): string {
 const WIND_CHARS: Record<Wind, string> = { east: '東', south: '南', west: '西', north: '北' };
 export type Mood = 'shout' | 'wince';
 
-export function SeatPlate({ seat, name, wind, dealer, turn, voice, mood, net, purse, change, className = '' }: {
+export function SeatPlate({ seat, name, wind, dealer, turn, voice, mood, net, purse, change, flowers, onOpen, className = '' }: {
   seat: number; name: string; wind: Wind; dealer: boolean; turn: boolean;
   /** Whose face to show. Left out for real people online. */
   voice?: Voice;
@@ -35,11 +35,17 @@ export function SeatPlate({ seat, name, wind, dealer, turn, voice, mood, net, pu
   purse?: Purse;
   /** Just paid or received. */
   change?: number;
+  /** Flowers and animals laid out so far. */
+  flowers: number;
+  /** Show what this player has on the table. */
+  onOpen: () => void;
   className?: string;
 }) {
   const face = voice && voice !== 'you';
+  const money = purse && (purse.points ? signed(net, true) : `${holding(net, purse.base)}, ${signed(net, false)} this match`);
   return (
-    <div data-seat-plate={seat} className={`seat-plate ${turn ? 'seat-plate-on' : ''} ${className}`}>
+    <button type="button" onClick={onOpen} aria-label={`${name}${dealer ? ', the dealer' : ''}${money ? `, ${money}` : ''}: ${flowers} flowers and animals. See what they have.`} data-seat-plate={seat} className={`seat-plate ${turn ? 'seat-plate-on' : ''} ${className}`}>
+      {dealer && <span aria-hidden="true" className="seat-banker">庄</span>}
       <div
         aria-hidden="true"
         className={`seat-face ${mood === 'shout' ? 'seat-face-shout' : ''}`}
@@ -54,19 +60,19 @@ export function SeatPlate({ seat, name, wind, dealer, turn, voice, mood, net, pu
         <div className="flex items-center gap-1">
           {face && <span className="text-[13px] font-bold text-amber-200">{WIND_CHARS[wind]}</span>}
           <span className="truncate text-[12px] font-semibold text-amber-50">{name}</span>
-          {dealer && <span className="shrink-0 rounded-sm bg-red-700 px-[3px] py-px text-[10px] font-bold text-amber-100" title="Dealer">庄</span>}
         </div>
         {purse && (
           <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap tabular-nums">
             {!purse.points && <span className={`seat-holding text-[13px] font-bold text-amber-100 ${net > 0 ? 'seat-up' : net < 0 ? 'seat-down' : ''}`}>{holding(net, purse.base)}</span>}
             <span className={`${purse.points ? '' : 'seat-net'} text-[11px] font-semibold ${net > 0 ? 'text-emerald-300' : net < 0 ? 'text-red-300' : 'text-amber-100/50'}`}>{net === 0 ? (purse.points ? '0 pts' : '') : signed(net, purse.points)}</span>
+            {flowers > 0 && <span className="text-[11px] font-semibold text-amber-300">✿{flowers}</span>}
           </div>
         )}
       </div>
       {change !== undefined && change !== 0 && (
         <span aria-hidden="true" className={`seat-change ${change > 0 ? 'bg-emerald-600' : 'bg-red-700'}`}>{signed(change, purse?.points ?? true)}</span>
       )}
-    </div>
+    </button>
   );
 }
 

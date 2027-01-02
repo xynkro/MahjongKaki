@@ -4,7 +4,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  CanvasTexture, DirectionalLight, DynamicDrawUsage, HemisphereLight, InstancedBufferAttribute, InstancedMesh,
+  CanvasTexture, CylinderGeometry, DirectionalLight, DynamicDrawUsage, HemisphereLight, InstancedBufferAttribute, InstancedMesh,
   Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry,
   Quaternion, Euler, MirroredRepeatWrapping, SRGBColorSpace, TextureLoader, Vector3,
 } from 'three';
@@ -14,7 +14,7 @@ import { createStage, clamp01, easeOutCubic } from './stage';
 import { drawTileFace, FACE_H, FACE_W } from './tileArt';
 import { AnimalArt, FlowerArt } from '../BonusArt';
 import { honourName, beginnerTag } from '../game/TileFace';
-import { BONUS_FACES, CAM_DIST, FLIGHT_MS, LONG, THICK, TILT, type Piece, type Pose } from '../game/table-layout';
+import { BONUS_FACES, CAM_DIST, FLIGHT_MS, LONG, THICK, TILT, type Marker, type Piece, type Pose } from '../game/table-layout';
 import feltUrl from '../../assets/felt.jpg';
 import medallionUrl from '../../assets/medallion.png';
 
@@ -22,7 +22,7 @@ const MAX = 220;             // 148 tiles in play, with room to spare
 const COLS = 8, ROWS = 6, CELL_W = 256, CELL_H = 340;
 
 export interface TableHandle {
-  update(pieces: Piece[], opts: { animate: boolean }): void;
+  update(pieces: Piece[], markers: Marker[], opts: { animate: boolean }): void;
   dispose(): void;
 }
 
@@ -112,6 +112,21 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
   glow.frustumCulled = false;
   scene.add(ivory, jade, glow, faces);
 
+  // The round's wind, a red lacquer block, and the banker's disc. Each is a body with a print on top.
+  const marker = (body: RoundedBoxGeometry | CylinderGeometry, h: number, color: number) => {
+    const m = new Mesh(body, new MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 }));
+    m.castShadow = true;
+    const top = new Mesh(new PlaneGeometry(0.94, 0.94), new MeshBasicMaterial({ transparent: true, depthWrite: false }));
+    top.rotation.x = -Math.PI / 2;
+    top.position.y = h / 2 + 0.01;
+    m.add(top);
+    m.visible = false;
+    scene.add(m);
+    return { m, h, top: top.material, label: '' };
+  };
+  const windBlock = marker(new RoundedBoxGeometry(1, 0.62, 1, 3, 0.1), 0.62, 0x5c0804);
+  const bankerDisc = marker(new CylinderGeometry(0.5, 0.5, 0.2, 40), 0.2, 0xd9a531);
+
   // --- Pieces and motion ---
   const live = new Map<string, Live>();
   const free = Array.from({ length: MAX }, (_, i) => MAX - 1 - i);
@@ -163,7 +178,20 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
   };
 
   return {
-    update(pieces, { animate }) {
+    update(pieces, markers, { animate }) {
+      for (const k of markers) {
+        const it = k.kind === 'wind' ? windBlock : bankerDisc;
+        const label = k.kind === 'wind' ? WIND_CHARS[k.wind] : '庄';
+        if (it.label !== label) {
+          it.top.map?.dispose();
+          it.top.map = printed(label, k.kind === 'wind' ? '#ffe7ad' : '#7d130b');
+          it.top.needsUpdate = true;
+          it.label = label;
+        }
+        it.m.visible = true;
+        it.m.position.set(k.x, (it.h * k.s) / 2, k.z);
+        it.m.scale.setScalar(k.s);
+      }
       const t = performance.now();
       const seen = new Set(pieces.map(x => x.key));
       for (const [k, l] of live) {
@@ -205,6 +233,24 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
       stage.dispose();
     },
   };
+}
+
+const WIND_CHARS = { east: '東', south: '南', west: '西', north: '北' } as const;
+
+/** One character, ready to lie on a marker. */
+function printed(text: string, color: string): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.font = `800 92px ${getComputedStyle(document.body).fontFamily}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = color;
+  g.fillText(text, 64, 69);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
 
 /** Every tile face on one sheet, so all the faces draw in a single call. */
