@@ -248,6 +248,13 @@ describe('the deal', () => {
 });
 
 describe('hidden information', () => {
+  it('shows everyone the tile a player drew to win, and nobody a draw before that', () => {
+    const r = startMatch(room('A', 'B', 'C', 'D'), 0);
+    const drew = { ...r.table.game!, lastDraw: { player: 1, tile: 5 } };
+    expect(redactGame(drew, 0).lastDraw).toEqual({ player: 1, tile: HIDDEN_TILE });
+    expect(redactGame({ ...drew, phase: 'finished', winner: 1, winType: 'zimo' }, 0).lastDraw).toEqual({ player: 1, tile: 5 });
+    expect(redactGame({ ...drew, phase: 'finished', winner: 2, winType: 'discard' }, 0).lastDraw!.tile).toBe(HIDDEN_TILE);
+  });
   it('never sends a phone a tile it should not see, at any frame of a real match', () => {
     let r = startMatch(room('A', 'B', 'C', 'D'), 0);
     let checked = 0;
@@ -263,7 +270,7 @@ describe('hidden information', () => {
             if (s === seat || s === revealed) continue;
             expect(f.game.hands[s].every(t => t === HIDDEN_TILE)).toBe(true);
           }
-          if (f.game.lastDraw && f.game.lastDraw.player !== seat) expect(f.game.lastDraw.tile).toBe(HIDDEN_TILE);
+          if (f.game.lastDraw && f.game.lastDraw.player !== seat && f.game.lastDraw.player !== revealed) expect(f.game.lastDraw.tile).toBe(HIDDEN_TILE);
           expect(f.game.pendingClaims.every(c => c.player === seat)).toBe(true);
           checked++;
         }

@@ -7,8 +7,9 @@ import { tileName } from '../../lib/coach';
 import { useDisplay } from '../../lib/display';
 import { prefersReducedMotion } from '../three/motion';
 import type { TableHandle } from '../three/table';
+import type { Call } from '../../lib/sound';
 import { type Dice } from './Wall';
-import { FIRST_DEALER, FLIGHT_MS, layoutTable, toScreen, type TableLayout, type View } from './table-layout';
+import { FIRST_DEALER, FLIGHT_MS, HOLD_MS, layoutTable, toScreen, type TableLayout, type View } from './table-layout';
 
 const WIND_EN: Record<Wind, string> = { east: 'East', south: 'South', west: 'West', north: 'North' };
 
@@ -38,6 +39,8 @@ interface TableProps {
   onDraw?: () => void;
   /** A player's flowers or sets were touched. */
   onSeat?: (seat: number) => void;
+  /** The call being shouted now: pung, kong and hu shake the table as they land. */
+  shout?: { id: number; call: Call } | null;
   /** No WebGL on this phone: the board shows the flat rows instead. */
   onFail: () => void;
   /** Name plates and effects, placed from each seat's spot on screen. */
@@ -94,6 +97,14 @@ export function Table3D(props: TableProps) {
     handle.current.update(layout.pieces, layout.markers, { animate: animate && (drawnView.current === view || props.built !== undefined) && !prefersReducedMotion() });
     drawnView.current = view;
   }, [layout, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shout = props.shout;
+  useEffect(() => {
+    const strength = shout && { chow: 0, pung: 1, kong: 1.4, hu: 2, zimo: 2 }[shout.call];
+    if (!strength || !animate || prefersReducedMotion()) return;
+    const win = strength === 2; // nothing lands for a win: it goes with the word itself
+    handle.current?.hit(strength, win ? 180 : HOLD_MS + FLIGHT_MS);
+  }, [shout?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What you touched: the stack to draw from (with room for a thumb), or somebody's flowers and sets.
   function touch(e: MouseEvent<HTMLDivElement>) {

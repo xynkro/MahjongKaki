@@ -9,7 +9,7 @@ import { BonusPicture, SeatSheet } from './SeatSheet';
 import { TileRow } from './TileRow';
 import { TileFace } from './TileFace';
 import { haptics, sound } from '../../lib/haptics';
-import { useSoundOn } from '../../lib/sound';
+import { useSoundOn, useMusic } from '../../lib/sound';
 import { Table3D } from './Table3D';
 import { SeatPlate, CallSplash, type Purse } from './SeatPlate';
 import { PayFlight } from './ChipFlight';
@@ -209,6 +209,7 @@ export function GameBoard({
 }: GameBoardProps) {
   useImmersive(true);
   const landscape = useLandscape();
+  useMusic();
   const { coach, drawYourself, showDeal, table3d, turnGuide: guideOn } = useDisplay();
   const [noWebgl, setNoWebgl] = useState(false);
   const in3d = table3d && !noWebgl;
@@ -467,6 +468,7 @@ export function GameBoard({
         hideFlowers={!laid}
         raise={claimCover}
         animate={!instant}
+        shout={live.shout}
         onDraw={takeFromWall}
         onSeat={setLookAt}
         onFail={() => setNoWebgl(true)}

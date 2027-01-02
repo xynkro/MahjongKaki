@@ -384,6 +384,7 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
         {/* key: a new hand is a new result screen, with its own sounds and chips */}
         <RoundResult
           key={view.progress.handNo}
+          reveal={!me.ready && (s.secondsLeft ?? 99) > 12}
           state={game}
           match={progress}
           deltas={(view.deltas ?? [0, 0, 0, 0]).map(worth)}

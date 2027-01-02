@@ -1,11 +1,16 @@
-// Original sound effects, modelled in code (sound-bank.ts) and placed round the table here. The only recordings are the spoken calls
-// (calls.mp3: Chow, Pung, Kong, Hu, Zimo in four voices), made with an open speech model.
+// The table's sounds. Recorded: the music, the strings and the win (assets/sound, CC0), and the spoken calls (calls.mp3: Chow,
+// Pung, Kong, Hu, Zimo in four voices, from an open speech model). The rest is modelled in code (sound-bank.ts), which also stands
+// in for a recording that hasn't arrived.
 // Routed through ./haptics so every existing feedback call also plays a sound.
 // Works on iOS Safari (unlike navigator.vibrate). iOS mutes Web Audio when the phone is on silent,
 // and a page can't detect that, so by default we ask to be treated as media (see applySession).
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import callsUrl from '../assets/calls.mp3';
+import lowNoteUrl from '../assets/sound/guzheng-e4.wav';
+import highNoteUrl from '../assets/sound/guzheng-d5.wav';
+import winUrl from '../assets/sound/win.mp3';
+import musicUrl from '../assets/sound/lotus-pond.mp3';
 import type { Voice } from './kaki';
 import * as bank from './sound-bank';
 
@@ -33,7 +38,7 @@ function applySession(type: string = loud ? 'playback' : 'ambient') {
  */
 function drop() {
   ctx?.close().catch(() => {});
-  ctx = null; output = null; echo = null; speaker = null; unlocked = false;
+  ctx = null; output = null; echo = null; speaker = null; unlocked = false; playing = null;
   applySession('auto');
 }
 
@@ -61,6 +66,7 @@ function getCtx(): AudioContext | null {
     echo.connect(wet); wet.connect(output);
     if (!calls) void loadCalls(ctx);
     warm(ctx);
+    startMusic();
   }
   // iOS reports 'interrupted' after a call or leaving the app, so anything but 'running' resumes.
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -87,6 +93,7 @@ if (typeof window !== 'undefined') {
 }
 
 // --- Playing the bank ---
+const taped = new Map<string, AudioBuffer>();
 const made = new Map<string, AudioBuffer>(); // outlives the audio engine: nothing is worked out twice
 function sample(c: BaseAudioContext, name: string, make: () => bank.Samples): AudioBuffer {
   let b = made.get(name);
@@ -99,16 +106,23 @@ function sample(c: BaseAudioContext, name: string, make: () => bank.Samples): Au
   return b;
 }
 const TAKES = 5; // so no two knocks are quite the same
-const STRINGS = [196, 392, 784];
+const STRINGS = [330, 589]; // Hz, the two recorded notes
 const BANK: Record<string, (rate: number) => bank.Samples> = {
   ...Object.fromEntries(Array.from({ length: TAKES }, (_, k) => [
     [`felt${k}`, (r: number) => bank.onFelt(r, k + 1)], [`tile${k}`, (r: number) => bank.onTile(r, k + 1)], [`chip${k}`, (r: number) => bank.chip(r, k + 1)],
   ]).flat()),
-  slide: r => bank.slide(r, 1), wood: bank.wood, wash: bank.wash, dice: bank.diceRoll, gong: bank.gong, bell: r => bank.bell(r, 1318.5),
+  slide: r => bank.slide(r, 1), wood: bank.wood, wash: bank.wash, dice: bank.diceRoll, gong: bank.gong,
   ...Object.fromEntries(STRINGS.map(f => [`string${f}`, (r: number) => bank.pluck(r, f)])),
 };
+/** Recordings, by name. Each replaces whatever BANK has under that name once it has loaded. */
+const RECORDED: Record<string, string> = { string330: lowNoteUrl, string589: highNoteUrl, win: winUrl };
+async function record(c: AudioContext, name: string): Promise<void> {
+  if (taped.has(name)) return;
+  try { taped.set(name, await c.decodeAudioData(await (await fetch(RECORDED[name])).arrayBuffer())); } catch { /* offline: the modelled one plays */ }
+}
 /** Work the sounds out a few milliseconds at a time after the first touch, so none is late later. */
 function warm(c: AudioContext) {
+  for (const name of Object.keys(RECORDED)) void record(c, name);
   const todo = Object.keys(BANK).filter(k => !made.has(k));
   const step = () => { const k = todo.shift(); if (!k || ctx !== c) return; sample(c, k, () => BANK[k](c.sampleRate)); setTimeout(step, 30); };
   setTimeout(step, 400);
@@ -119,7 +133,7 @@ interface PlayOpts { rate?: number; delay?: number; pan?: number; far?: number }
 function play(name: string, vol: number, { rate = 1, delay = 0, pan = 0, far = 0.25 }: PlayOpts = {}) {
   const c = getCtx(); if (!c || !output) return;
   const src = c.createBufferSource();
-  src.buffer = sample(c, name, () => BANK[name](c.sampleRate));
+  src.buffer = taped.get(name) ?? sample(c, name, () => BANK[name](c.sampleRate));
   src.playbackRate.value = rate;
   place(c, src, vol, pan, far, output);
   src.start(c.currentTime + delay);
@@ -143,6 +157,9 @@ function string(freq: number, vol: number, o: PlayOpts = {}) {
   play(`string${near}`, vol, { far: 0.5, ...o, rate: freq / near });
 }
 
+/** The music's own scale (A minor, five notes), from E4 up, so the notes of a win always fit it. */
+const note = (step: number) => { const k = Math.min(step, 11), scale = [0, 3, 5, 8, 10]; return 329.63 * 2 ** ((scale[k % 5] + 12 * Math.floor(k / 5)) / 12); };
+
 /** Where a player sits, seen from your chair: 0 you, 1 right, 2 across, 3 left. */
 type Side = 0 | 1 | 2 | 3;
 const SEAT: Record<Side, { pan: number; vol: number; far: number }> = {
@@ -162,6 +179,54 @@ function loadCalls(c: AudioContext): Promise<void> {
     loading = null;
   })();
   return loading;
+}
+
+// --- Music: one calm track, looped, well under everything else, only while you are at a table ---
+const MUSIC = 0.4;
+const LOOP = { from: 0.2, to: 64.2 }; // the file runs on a little at both ends, so a decoder's padding never shows
+let musicOn = true;
+try { musicOn = localStorage.getItem('mk_music') !== '0'; } catch { /* private mode */ }
+let tables = 0; // screens that want it
+let tune: AudioBuffer | null = null;
+let fetching: Promise<void> | null = null;
+let playing: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+function startMusic() {
+  const c = ctx;
+  if (!c || !speaker || !enabled || !musicOn || !tables || playing) return;
+  if (!tune) {
+    fetching ??= fetch(musicUrl).then(r => r.arrayBuffer()).then(b => c.decodeAudioData(b))
+      .then(b => { if (tables && musicOn) tune = b; }).catch(() => { /* offline: no music */ })
+      .finally(() => { fetching = null; if (tune) startMusic(); else setTimeout(startMusic, 20_000); });
+    return;
+  }
+  const src = c.createBufferSource(), gain = c.createGain();
+  src.buffer = tune;
+  src.loop = true; src.loopStart = LOOP.from; src.loopEnd = LOOP.to;
+  gain.gain.value = 0;
+  src.connect(gain); gain.connect(speaker);
+  src.start(c.currentTime, LOOP.from);
+  gain.gain.setTargetAtTime(MUSIC, c.currentTime, 1);
+  playing = { src, gain };
+}
+function stopMusic() {
+  tune = null; // 24 MB once decoded: not worth keeping between games
+  const was = playing, c = ctx;
+  playing = null;
+  if (!was || !c) return;
+  was.gain.gain.cancelScheduledValues(c.currentTime); // a shout's "come back up" must not undo this
+  was.gain.gain.setTargetAtTime(0, c.currentTime, 0.1);
+  was.src.stop(c.currentTime + 0.5);
+}
+/** The music steps back for something more important. */
+function duck(to: number, secs: number) {
+  const c = ctx; if (!playing || !c) return;
+  playing.gain.gain.cancelScheduledValues(c.currentTime);
+  playing.gain.gain.setTargetAtTime(MUSIC * to, c.currentTime, 0.05);
+  playing.gain.gain.setTargetAtTime(MUSIC, c.currentTime + secs, 0.5);
+}
+/** Music while this screen is up. Moving from the table to the scores and back doesn't restart it. */
+export function useMusic() {
+  useEffect(() => sound.atTable(), []);
 }
 
 const watchers = new Set<() => void>();
@@ -184,6 +249,18 @@ export const sound = {
     try { localStorage.setItem('mk_sound_silent', v ? '1' : '0'); } catch { /* ignore */ }
     applySession();
   },
+  /** A screen that wants music. Returns the way to say it has gone. */
+  atTable() {
+    tables++;
+    startMusic();
+    return () => { setTimeout(() => { if (--tables === 0) stopMusic(); }, 800); };
+  },
+  get music() { return musicOn; },
+  setMusic(v: boolean) {
+    musicOn = v;
+    try { localStorage.setItem('mk_music', v ? '1' : '0'); } catch { /* ignore */ }
+    if (v) startMusic(); else stopMusic();
+  },
   tap() { if (enabled) play('wood', 0.16, { rate: 1.5, far: 0 }); },  // buttons
   select() { if (enabled) tile('tile', 0.34, { far: 0.1 }); },       // choosing a tile or an option
   /** Someone shouts. Everything else drops back while they do. */
@@ -200,6 +277,7 @@ export const sound = {
     const at = SEAT[side];
     place(c, src, 1.15 * (0.5 + at.vol / 2), at.pan * 0.6, at.far * 0.6, speaker ?? c.destination);
     src.start(c.currentTime, VOICES.indexOf(who) * CALLS.length + CALLS.indexOf(what), 0.98);
+    duck(0.4, 0.7);
     output.gain.setTargetAtTime(LEVEL * 0.4, c.currentTime, 0.02);
     output.gain.setTargetAtTime(LEVEL, c.currentTime + 0.55, 0.12);
   },
@@ -216,38 +294,46 @@ export const sound = {
   /** Four tiles to a player. */
   deal() { if (enabled) { const pan = Math.random() - 0.5; play('slide', 0.14, { pan, rate: 1.4 }); [0, 0.03, 0.055, 0.09].forEach(delay => tile('tile', 0.32, { delay, pan })); } },
   dice() { if (enabled) play('dice', 0.8, { far: 0.3 }); },
-  /** A set pushed to the side and squared up. */
+  /** A set slammed down beside its owner: it lands 0.39 s after the call (table-layout: HOLD_MS + FLIGHT_MS). */
   meld(side: Side = 0) {
     if (!enabled) return;
     const { pan, vol, far } = SEAT[side];
-    play('slide', 0.3 * vol, { delay: 0.1, pan, far });
-    [0.2, 0.27, 0.33].forEach((delay, i) => tile('tile', (0.5 - i * 0.08) * vol, { delay, pan, far }));
+    play('slide', 0.3 * vol, { delay: 0.2, pan, far });
+    [0.37, 0.42, 0.46].forEach((delay, i) => tile('tile', (0.5 - i * 0.08) * vol, { delay, pan, far }));
   },
   success() { if (enabled) [392, 523.25, 783.99].forEach((f, i) => string(f, 0.34, { delay: i * 0.09 })); },
-  /** You win: a gong, a run up the strings, and a chord left ringing. */
+  /** You win: drums and strings, closing on one long chord. */
   win() {
     if (!enabled) return;
+    duck(0.12, 3);
+    if (taped.has('win')) { play('win', 1.1, { far: 0 }); return; }
     play('gong', 0.3, { far: 0.5 });
-    [392, 440, 523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.7, 1318.5].forEach((f, i) => string(f, 0.24 + i * 0.01, { delay: 0.12 + i * 0.062, pan: -0.5 + i * 0.1 }));
-    [261.63, 392, 523.25, 783.99, 1046.5].forEach((f, i) => string(f, 0.17, { delay: 0.82 + i * 0.018 }));
-    play('bell', 0.13, { delay: 0.86, rate: 1.19, far: 0.6 });
+    [261.63, 392, 523.25, 783.99, 1046.5].forEach((f, i) => string(f, 0.17, { delay: 0.1 + i * 0.018 }));
+  },
+  /** One more tile of a winning hand turned over: a knock and, if it is your win, the next note up. */
+  reveal(step: number, mine: boolean) {
+    if (!enabled) return;
+    tile('tile', mine ? 0.3 : 0.4);
+    if (mine) string(note(step), 0.3, { far: 0.4 });
+  },
+  /** One more line of the score. */
+  score(step: number, mine: boolean) {
+    if (!enabled) return;
+    play(take('chip'), 0.34);
+    if (mine) { string(note(step), 0.34); string(note(step + 2), 0.24, { delay: 0.05 }); }
   },
   chips(count: number, delay = 0) {                    // count roughly follows the size of the win
     if (enabled) for (let i = 0; i < count; i++) play(take('chip'), 0.36 * around(0.25), { delay: delay + i * 0.07 + Math.random() * 0.02, rate: around(0.08), pan: Math.random() * 0.4 - 0.2 });
   },
   loss() { if (enabled) { string(293.66, 0.3); string(220, 0.32, { delay: 0.2 }); } }, // you paid: low-key, no drama
   handDrawn() { if (enabled) play('gong', 0.2, { rate: 0.8, far: 0.5 }); },             // wall ran out: neutral
-  flower() {                                           // two bells
-    if (!enabled) return;
-    play('bell', 0.3, { far: 0.5 });
-    play('bell', 0.26, { rate: 1.335, delay: 0.1, far: 0.5 });
-  },
+  flower() { if (enabled) [659.25, 880, 1046.5].forEach((f, i) => string(f, 0.3, { delay: i * 0.08, far: 0.6 })); },
   error() { if (enabled) { play('wood', 0.4, { rate: 0.5 }); play('wood', 0.3, { rate: 0.45, delay: 0.09 }); } },
   draw() { if (enabled) { play('slide', 0.2, { rate: 1.3 }); tile('tile', 0.34, { delay: 0.13 }); } }, // off the wall, then into your hand
   /** A thrown tile hits the table; `delay` is its time in the air. */
   throw(side: Side = 0, delay = 0) { if (enabled) { const { pan, vol, far } = SEAT[side]; tile('felt', 0.85 * vol, { pan, far, delay }); } },
   /** The table is waiting for you. */
-  turn() { if (enabled) { play('wood', 0.24, { rate: 0.9 }); play('wood', 0.28, { rate: 1.2, delay: 0.11 }); } },
+  turn() { if (enabled) string(440, 0.3); },
   /** You may take the tile just thrown: said once it has landed. */
   chance(delay = 0) { if (enabled) { string(587.33, 0.34, { delay }); string(880, 0.36, { delay: delay + 0.1 }); } },
   /** The last seconds of your time. */

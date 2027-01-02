@@ -521,6 +521,13 @@
   0%, 100% { box-shadow: 0 0 0 3px #f4c76a, 0 0 16px 4px rgba(244, 199, 106, 0.8); }
   50% { box-shadow: 0 0 0 5px #ffe08a, 0 0 30px 10px rgba(255, 211, 106, 0.9); }
 }
+/* The winning hand, turned over tile by tile. */
+.flip { position: relative; width: 36px; height: 50px; transform-style: preserve-3d; transform: perspective(300px) rotateX(-180deg); transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.flip-up { transform: perspective(300px) rotateX(0deg); }
+.flip-face { position: absolute; inset: 0; border-radius: 6px; display: grid; place-items: center; overflow: hidden; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+.flip-front { background: linear-gradient(to bottom, #fbf4e4, #f1e7d2 55%, #e4d2ac); border: 1px solid #c6ae84; }
+.flip-back { background: linear-gradient(160deg, #2c9a68, #14653f); border: 1px solid #0f4b2f; transform: rotateX(180deg); }
+.flip-last.flip-up .flip-front { box-shadow: 0 0 0 2px #f4c76a; }
 .throw-line { animation: throwLine 0.25s ease-out backwards; }
 @keyframes throwLine { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

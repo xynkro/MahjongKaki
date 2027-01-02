@@ -16,6 +16,8 @@ const GAP = 1.5;
 const NEXT = 23; // the tile you are about to draw; the rest of the wall is 10-14
 /** How long a tile is in the air. Sounds use it to knock on landing. */
 export const FLIGHT_MS = 300;
+/** A called set hangs for a moment before it comes down, so the landing hits harder. */
+export const HOLD_MS = 90;
 
 /** s = tile width. rx -90° stands a tile up with its back to you; ry turns it to face a side player. */
 export interface Pose { x: number; y: number; z: number; rx: number; ry: number; s: number }

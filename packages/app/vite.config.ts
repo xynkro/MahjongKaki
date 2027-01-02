@@ -30,7 +30,7 @@ export default defineConfig(({ command }) => ({
       workbox: {
         // Small art (webp/jpg/png) is precached for offline use. The unit intro clips
         // (~6 MB together) are not: each is cached the first time it is played.
-        globPatterns: ['**/*.{js,css,html,svg,png,jpg,webp,woff2,mp3}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,jpg,webp,woff2,mp3,wav}'],
         globIgnores: ['**/video/*.mp4', 'app-icon.png'],
         runtimeCaching: [
           {

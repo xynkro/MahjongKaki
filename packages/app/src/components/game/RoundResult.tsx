@@ -5,6 +5,8 @@ import { TileRow } from './TileRow';
 import { Scoreboard, type Amount } from './Scoreboard';
 import { ChipFlight, FIRST_LAND_MS, chipCountForTai, countDurationMs, dealChips } from './ChipFlight';
 import { haptics, sound } from '../../lib/haptics';
+import { useMusic } from '../../lib/sound';
+import { WinReveal, revealOrder } from './WinReveal';
 import { TermTip } from '../TermTip';
 import { WinTileScene } from '../three/WinTileScene';
 import { prefersReducedMotion } from '../three/motion';
@@ -34,7 +36,7 @@ function seatWind(seat: number, dealerSeat: number): Wind {
 // a discard win, otherwise the tile the winner just drew.
 function winningTile(state: GameState, seat: number): number {
   if (state.winType === 'discard' && state.lastDiscard) return state.lastDiscard.tile;
-  if (state.lastDraw?.player === seat) return state.lastDraw.tile;
+  if (state.lastDraw?.player === seat && state.lastDraw.tile >= 0) return state.lastDraw.tile;
   const hand = state.hands[seat];
   return hand[hand.length - 1] ?? 0;
 }
@@ -61,7 +63,24 @@ function whoPaid(state: GameState, names?: string[]): string {
 
 const delay = (ms: number) => ({ animationDelay: `${ms}ms` });
 
-export function RoundResult({ state, match, deltas, onNextHand, onEndMatch, amount, names, waitingNote, endLabel = 'End match', stakeBase = 1 }: RoundResultProps) {
+/** The winning hand turned over first, then the scores. `reveal` false goes straight to the scores. */
+export function RoundResult({ reveal = true, ...props }: RoundResultProps & { reveal?: boolean }) {
+  useMusic();
+  const { state, names } = props, w = state.winner;
+  const scoring = w !== null ? scoreWinForSeat(state, w) : null;
+  const [done, setDone] = useState(prefersReducedMotion);
+  if (done || !reveal || w === null || !scoring) return <Scores {...props} />;
+  const mine = w === state.humanSeat;
+  return (
+    <WinReveal
+      tiles={revealOrder(state, w, winningTile(state, w))} scoring={scoring} mine={mine}
+      title={mine ? 'You win!' : `${names?.[w] ?? WIND_EN[seatWind(w, state.dealerSeat)]} wins`}
+      onDone={() => setDone(true)}
+    />
+  );
+}
+
+function Scores({ state, match, deltas, onNextHand, onEndMatch, amount, names, waitingNote, endLabel = 'End match', stakeBase = 1 }: RoundResultProps) {
   const isDraw = state.winner === null;
   const isHumanWin = state.winner === state.humanSeat;
   const scoring = state.winner !== null ? scoreWinForSeat(state, state.winner) : null;

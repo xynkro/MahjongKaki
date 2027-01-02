@@ -131,13 +131,6 @@ export function pluck(rate: number, freq: number, secs = 1.5): Samples {
   return finish([out], 0.8, rate);
 }
 
-/** A small bright bell. */
-export function bell(rate: number, freq: number): Samples {
-  const out = blank(rate, 1.3);
-  strike(out, rate, 0, [[freq, 1, 0.34], [freq * 2.002, 0.3, 0.2], [freq * 2.76, 0.4, 0.13], [freq * 5.4, 0.16, 0.05]], rng(5), 1, 0.06, 0);
-  return finish([out], 0.7, rate);
-}
-
 /** A hand gong: the high partials bloom a moment after the strike, and the pitch sags a little. */
 export function gong(rate: number): Samples {
   const secs = 2.2, out = blank(rate, secs), rand = rng(9);

@@ -15,7 +15,7 @@ import { feltShader, goldInlay, lampRoom, MIRRORED, particles, plainShader, surf
 import { drawTileFace } from './tileArt';
 import { AnimalArt, FlowerArt } from '../BonusArt';
 import type { TileMode } from '../../lib/display';
-import { BONUS_FACES, CAM_DIST, FLIGHT_MS, LONG, THICK, TILT, type Marker, type Piece, type Pose } from '../game/table-layout';
+import { BONUS_FACES, CAM_DIST, FLIGHT_MS, HOLD_MS, LONG, THICK, TILT, type Marker, type Piece, type Pose } from '../game/table-layout';
 import feltUrl from '../../assets/felt.jpg';
 import medallionUrl from '../../assets/medallion.png';
 
@@ -24,6 +24,8 @@ const COLS = 8, ROWS = 6, CELL_W = 256, CELL_H = 340;
 
 export interface TableHandle {
   update(pieces: Piece[], markers: Marker[], opts: { animate: boolean }): void;
+  /** A blow on the table, `delay` ms from now: the view dips towards it and settles. strength 1 = a pung. */
+  hit(strength: number, delay: number): void;
   dispose(): void;
 }
 
@@ -186,6 +188,19 @@ export async function createTable(host: HTMLElement, o: { labels: TileMode; lost
     pads.setMatrixAt(l.slot, m4);
   };
 
+  // --- Impact: the camera, pushed in and let go ---
+  let blow = { at: 0, strength: 0 };
+  const shake = (t: number): boolean => {
+    if (!blow.strength) return false;
+    const s = (t - blow.at) / 1000, k = s < 0 ? 0 : blow.strength * Math.exp(-s * 12) * Math.cos(s * 34);
+    const dist = CAM_DIST * (1 - 0.014 * k), drop = 3.5 * k;
+    stage.camera.position.set(0, Math.cos(TILT) * dist - drop * Math.sin(TILT), Math.sin(TILT) * dist + drop * Math.cos(TILT));
+    if (s < 0.4) return true;
+    stage.camera.position.set(0, Math.cos(TILT) * CAM_DIST, Math.sin(TILT) * CAM_DIST);
+    blow = { at: 0, strength: 0 };
+    return false;
+  };
+
   const frame = (t: number): boolean => {
     let moving = false;
     for (const l of live.values()) {
@@ -197,7 +212,7 @@ export async function createTable(host: HTMLElement, o: { labels: TileMode; lost
       if (k >= 1) {
         l.ms = 0;
         // Only a tile that flew in: one that just settles or shuffles along raises nothing.
-        if (l.arc && (to.spark || to.key[0] === 'd')) dust.burst(to, to.s, to.s * LONG, Boolean(to.spark), t);
+        if (l.arc && (to.spark || to.key[0] === 'd' || to.key[0] === 'm')) dust.burst(to, to.s, to.s * LONG, Boolean(to.spark), t);
       } else moving = true;
       write(l);
     }
@@ -211,10 +226,11 @@ export async function createTable(host: HTMLElement, o: { labels: TileMode; lost
     glow.count = g;
     for (const m of [ivory, jade, faces, glow, pads]) m.instanceMatrix.needsUpdate = true;
     shade.needsUpdate = true;
+    const shaking = shake(t);
     const flying = dust.busy(t);
     dust.points.visible = flying;
     render();
-    return moving || flying;
+    return moving || flying || shaking;
   };
 
   // A phone that can't keep up gives things up one at a time, sharpness last.
@@ -288,7 +304,7 @@ export async function createTable(host: HTMLElement, o: { labels: TileMode; lost
           const from = piece.from ?? piece;
           const flies = animate && piece.from !== undefined;
           const own = piece.key[0];
-          l = { slot, to: piece, from, start: t + (own === 'd' ? 0 : fresh++ * 18), ms: flies ? FLIGHT_MS : 0, arc: flies && own !== 'w' ? 34 : 0, now: flies ? from : piece };
+          l = { slot, to: piece, from, start: t + (own === 'd' ? 0 : own === 'm' ? HOLD_MS : fresh++ * 18), ms: flies ? FLIGHT_MS : 0, arc: flies && own !== 'w' ? 34 : 0, now: flies ? from : piece };
           live.set(piece.key, l);
           write(l);
         } else {
@@ -302,6 +318,11 @@ export async function createTable(host: HTMLElement, o: { labels: TileMode; lost
         if (piece.face !== undefined) cell.setXY(l.slot, piece.face % COLS, ROWS - 1 - Math.floor(piece.face / COLS));
       }
       cell.needsUpdate = true;
+      run();
+    },
+    hit(strength, delay) {
+      if (disposed) return;
+      blow = { at: performance.now() + delay, strength };
       run();
     },
     dispose() {

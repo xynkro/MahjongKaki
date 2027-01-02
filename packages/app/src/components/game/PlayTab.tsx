@@ -314,6 +314,7 @@ export function PlayTab() {
     return (
       <div className="px-4 pt-4">
         <RoundResult
+          reveal={match.speed !== 'instant'}
           state={gameState}
           match={match}
           deltas={deltas ?? [0, 0, 0, 0]}

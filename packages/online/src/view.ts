@@ -43,7 +43,7 @@ export function redactGame(game: GameState, seat: number): GameView {
     deadCount: deadWall.length,
     hands: game.hands.map((h, s) => (s === seat || s === revealed ? h : h.map(() => HIDDEN_TILE))),
     pendingClaims: game.pendingClaims.filter(c => c.player === seat),
-    lastDraw: game.lastDraw && game.lastDraw.player !== seat
+    lastDraw: game.lastDraw && game.lastDraw.player !== seat && game.lastDraw.player !== revealed // the tile that won is scored on every phone
       ? { player: game.lastDraw.player, tile: HIDDEN_TILE }
       : game.lastDraw,
   };

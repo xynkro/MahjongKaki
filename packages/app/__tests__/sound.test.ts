@@ -7,10 +7,12 @@ class FakeContext {
   state = 'suspended'; sampleRate = 48000; currentTime = 0; destination = {};
   constructor(public sessionAtStart = (navigator as unknown as { audioSession: { type: string } }).audioSession.type) { FakeContext.made.push(this); }
   node = () => {
-    const param = () => ({ value: 0, setTargetAtTime() {} });
-    return { gain: param(), playbackRate: param(), pan: param(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(), connect() {}, start() {}, buffer: null };
+    const param = () => ({ value: 0, setTargetAtTime() {}, cancelScheduledValues() {} });
+    return { gain: param(), playbackRate: param(), pan: param(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(), connect() {}, start() {}, stop() { this.stopped = true; }, buffer: null, loop: false, stopped: false };
   };
-  createGain = this.node; createDynamicsCompressor = this.node; createBufferSource = this.node; createConvolver = this.node; createStereoPanner = this.node;
+  loops: ReturnType<FakeContext['node']>[] = [];
+  createBufferSource = () => { const n = this.node(); this.loops.push(n); return n; };
+  createGain = this.node; createDynamicsCompressor = this.node; createConvolver = this.node; createStereoPanner = this.node;
   createBuffer = (_: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
   decodeAudioData = async () => ({});
   resume = async () => { if (!FakeContext.stuck) this.state = 'running'; };
@@ -67,6 +69,25 @@ describe('sound on an iPhone', () => {
   });
 });
 
+describe('music', () => {
+  it('plays only at a table, and the switch stops it', async () => {
+    const { sound } = await import('../src/lib/sound');
+    const loops = () => FakeContext.made.at(-1)!.loops.filter(n => n.loop && !n.stopped).length;
+    tap(); await vi.advanceTimersByTimeAsync(3000);
+    expect(loops()).toBe(0);
+    const leave = sound.atTable(); await vi.advanceTimersByTimeAsync(100);
+    expect(loops()).toBe(1);
+    const scores = sound.atTable(); leave(); await vi.advanceTimersByTimeAsync(3000); // table to scores: no restart
+    expect([loops(), FakeContext.made.at(-1)!.loops.filter(n => n.loop).length]).toEqual([1, 1]);
+    sound.setMusic(false); await vi.advanceTimersByTimeAsync(3000);
+    expect(loops()).toBe(0);
+    sound.setMusic(true); await vi.advanceTimersByTimeAsync(100);
+    expect(loops()).toBe(1);
+    scores(); await vi.advanceTimersByTimeAsync(3000);
+    expect(loops()).toBe(0);
+  });
+});
+
 describe('the sounds themselves', () => {
   const RATE = 48000;
   const peak = (ch: Float32Array[]) => Math.max(...ch.map(c => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
@@ -80,7 +101,7 @@ describe('the sounds themselves', () => {
 
   it('never clip, never end in a click, never go wrong', async () => {
     const b = await import('../src/lib/sound-bank');
-    const all = [b.onFelt(RATE, 1), b.onTile(RATE, 2), b.slide(RATE, 1), b.wash(RATE), b.diceRoll(RATE), b.chip(RATE, 1), b.wood(RATE), b.pluck(RATE, 392), b.bell(RATE, 1318), b.gong(RATE), b.room(RATE)];
+    const all = [b.onFelt(RATE, 1), b.onTile(RATE, 2), b.slide(RATE, 1), b.wash(RATE), b.diceRoll(RATE), b.chip(RATE, 1), b.wood(RATE), b.pluck(RATE, 392), b.gong(RATE), b.room(RATE)];
     for (const s of all) {
       expect(s.every(c => c.every(Number.isFinite))).toBe(true);
       expect(peak(s)).toBeLessThanOrEqual(0.901);
