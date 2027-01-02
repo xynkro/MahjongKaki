@@ -1,3 +1,4 @@
+import { openingDraw, turnDraw } from '../../lib/draws';
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, type MutableRefObject } from 'react';
 import { coachDiscard, tileName } from '../../lib/coach';
 import { useDisplay } from '../../lib/display';
@@ -17,7 +18,7 @@ import { FIRST_DEALER, FLIGHT_MS, firstRow } from './table-layout';
 import { turnGuide } from '../../lib/guide';
 import { kakiAt, kakiNames } from '../../lib/kaki';
 import { useImmersive, useLandscape } from '../../lib/immersive';
-import { WallRing, useDealIntro, DiceFace, rollDice, dealtCount, breakSeat, wallUsage, totalTiles, type Dice } from './Wall';
+import { WallRing, useDealIntro, DiceFace, rollDice, dealtCount, breakSeat, wallUsage, totalTiles, type DealStep, type Dice } from './Wall';
 import rosewood from '../../assets/rosewood.jpg';
 
 const WIND_CHARS: Record<Wind, string> = { east: '東', south: '南', west: '西', north: '北' };
@@ -25,7 +26,13 @@ const WIND_EN: Record<Wind, string> = { east: 'East', south: 'South', west: 'Wes
 const IVORY = 'linear-gradient(to bottom, #FBF4E4 0%, #F1E7D2 55%, #E4D2AC 100%)';
 
 /** The last draw you have seen, with your kong and flower counts at that point. */
-export interface Taken { draw: string; kongs: number; flowers: number }
+export interface Taken {
+  draw: string; kongs: number; flowers: number;
+  /** Part-way through a draw: bonus tiles already turned up. */
+  tapped?: { draw: string; n: number };
+  /** Part-way through replacing the flowers you were dealt: how many you have taken. */
+  opening?: number;
+}
 
 interface GameBoardProps {
   state: GameState;
@@ -109,11 +116,10 @@ function LastThrown({ last, takenBy, who, wind, wallLeft, animCls }: {
 }
 
 /** One player's row: name, tiles in hand, flowers, their melds (outlined), then everything they have thrown. */
-function PlayerRow({ state, seat, title, short, lastIdx, onOpen }: {
-  state: GameState; seat: number; title: string; short: string; lastIdx: number; onOpen: () => void;
+function PlayerRow({ state, seat, tiles, title, short, lastIdx, onOpen }: {
+  state: GameState; seat: number; tiles: number; title: string; short: string; lastIdx: number; onOpen: () => void;
 }) {
   const w = seatWind(seat, state.dealerSeat);
-  const tiles = state.hands[seat].length;
   const isCurrent = state.currentPlayer === seat;
   const thrown = state.discardLog.map((d, i) => ({ ...d, i })).filter(d => d.player === seat);
   const melds = state.melds[seat];
@@ -203,7 +209,7 @@ export function GameBoard({
 }: GameBoardProps) {
   useImmersive(true);
   const landscape = useLandscape();
-  const { coach, drawYourself, table3d, turnGuide: guideOn } = useDisplay();
+  const { coach, drawYourself, showDeal, table3d, turnGuide: guideOn } = useDisplay();
   const [noWebgl, setNoWebgl] = useState(false);
   const in3d = table3d && !noWebgl;
   const [rolled] = useState(rollDice);
@@ -226,13 +232,40 @@ export function GameBoard({
   const now: Taken = { draw: drawKey, kongs, flowers: state.flowers[hs].length };
   const [taken, setTaken] = useState<Taken>(takenRef?.current ?? now);
   const awaiting = drawYourself && isHumanTurn && state.lastDraw?.player === hs && drawKey !== taken.draw ? state.lastDraw : null;
-  const markTaken = () => { setTaken(now); if (takenRef) takenRef.current = now; };
+  const markTaken = () => setTaken(now);
   useEffect(() => { if (!awaiting) markTaken(); }, [awaiting !== null, drawKey, kongs, state.flowers[hs].length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fromBack = kongs > taken.kongs;
   const newFlowers = awaiting ? state.flowers[hs].length - taken.flowers : 0;
+  // A flower sends you back to the wall, so one draw can take several taps.
+  const [tapped, setTapped] = useState(taken.tapped ?? { draw: '', n: 0 });
+  const taps = tapped.draw === drawKey ? tapped.n : 0;
+  const turn = turnDraw(kongs > taken.kongs, newFlowers, taps);
+
+  // The deal, then your own flowers: you take each replacement yourself. Online the deal is timed, so it's done for you.
+  const myBonus = state.flowers[hs].length;
+  const [drawsStep] = useState(Boolean(dealIntro && drawYourself && !sharedDice && myBonus > 0));
+  const [wholeDeal] = useState((showDeal || Boolean(sharedDice)) && taken.opening === undefined); // a resumed deal goes straight to your draws
+  const intro = useDealIntro(dealIntro, state, state.flowers.some(f => f.length > 0), sharedDice && onDealDone, { show: wholeDeal, draws: drawsStep });
+  const [openTaps, setOpenTaps] = useState(taken.opening ?? 0);
+  useEffect(() => {
+    if (takenRef) takenRef.current = { draw: taken.draw, kongs: taken.kongs, flowers: taken.flowers, tapped, opening: dealIntro && drawsStep ? openTaps : undefined };
+  }, [taken, tapped, openTaps, dealIntro]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openAt = (n: number) => openingDraw(state.hands[hs], state.openingBonus?.[hs] ?? myBonus, myBonus, n);
+  const opening = dealIntro && drawsStep && drawYourself ? openAt(openTaps) : null;
+  const atDraws = dealIntro && intro.step === 'draws';
+  const replacing = atDraws && opening !== null && opening.left > 0;
+  const laid = !dealIntro || atDraws || intro.step === 'flowers'; // everyone's flowers are on the table
+  useEffect(() => {
+    if (!atDraws || replacing) return;
+    const id = setTimeout(() => onDealDone?.(), instant ? 0 : 900); // a look at the last tile first
+    return () => clearTimeout(id);
+  }, [atDraws, replacing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mustDraw = awaiting !== null || replacing;
+  const fromBack = replacing || (awaiting !== null && turn.fromBack);
+  const faceUp = opening ? opening.faceUp : myBonus - newFlowers + taps;
   const shown = useMemo<GameState>(
-    () => (newFlowers > 0 ? { ...state, flowers: state.flowers.map((f, i) => (i === hs ? f.slice(0, f.length - newFlowers) : f)) as GameState['flowers'] } : state),
-    [state, newFlowers, hs],
+    () => (faceUp < myBonus ? { ...state, flowers: state.flowers.map((f, i) => (i === hs ? f.slice(0, faceUp) : f)) as GameState['flowers'] } : state),
+    [state, faceUp, myBonus, hs],
   );
   const canAct = isHumanTurn && !awaiting && !dealIntro;
 
@@ -243,7 +276,6 @@ export function GameBoard({
     [allowCoach, coach, canAct, state.turnCount, state.hands[hs].length],
   );
 
-  const intro = useDealIntro(dealIntro, state, state.flowers.some(f => f.length > 0), sharedDice && onDealDone);
   const usage = wallUsage(state);
 
   useEffect(() => { setSelected(null); }, [state.turnCount, state.phase, kongs, state.hands[hs].length]);
@@ -273,7 +305,7 @@ export function GameBoard({
     const ld = state.lastDraw;
     if (awaiting || drawKey === flashedDraw.current) return;
     flashedDraw.current = drawKey;
-    if (ld?.player !== hs || instant) return;
+    if (ld?.player !== hs || instant || !isHumanTurn) return; // online, the AI may have drawn and thrown for you
     setDrawFlash(f => ({ tile: ld.tile, nonce: (f?.nonce ?? 0) + 1 }));
     sound.draw();
   }, [drawKey, awaiting !== null, hs, instant]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -284,9 +316,15 @@ export function GameBoard({
   }, [drawFlash]);
 
   function takeFromWall() {
-    if (!awaiting) return;
+    if (!mustDraw) return;
     haptics.tap();
-    markTaken();
+    if (opening && replacing) {
+      const after = openAt(openTaps + 1);
+      setOpenTaps(openTaps + 1);
+      if (after.again) sound.flower();
+      else if (!instant) { setDrawFlash(f => ({ tile: after.tiles[after.tiles.length - 1], nonce: (f?.nonce ?? 0) + 1 })); sound.draw(); }
+    } else if (taps < newFlowers) setTapped({ draw: drawKey, n: taps + 1 }); // that was a flower: it goes face up, and you draw again
+    else markTaken();
   }
 
   // Upright, the call bar reaches over the table: measure how far, so your sets and flowers can move clear.
@@ -296,8 +334,7 @@ export function GameBoard({
   const calling = !landscape && canCall;
   // The two moments the table waits for you.
   useEffect(() => { if (canCall) sound.chance(in3d && !instant ? FLIGHT_MS / 1000 + 0.12 : 0); }, [canCall, state.turnCount]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waiting = awaiting !== null && !dealIntro;
-  useEffect(() => { if (waiting) sound.turn(); }, [waiting]);
+  useEffect(() => { if (mustDraw) sound.turn(); }, [mustDraw]);
   useLayoutEffect(() => {
     const bar = calling ? document.querySelector<HTMLElement>('.claim-sheet') : null;
     setClaimCover(bar && railRef.current ? Math.max(0, Math.round(railRef.current.getBoundingClientRect().top - bar.offsetTop) + 4) : 0);
@@ -341,7 +378,7 @@ export function GameBoard({
   // What your hand shows: during the deal, only the tiles dealt so far; while your draw is
   // waiting in the wall, everything except that tile.
   let myTiles = state.hands[hs];
-  if (dealIntro) myTiles = myTiles.slice(0, dealtCount(intro.dealt, hs, state.dealerSeat));
+  if (dealIntro) myTiles = (opening?.tiles ?? myTiles).slice(0, dealtCount(intro.dealt, hs, state.dealerSeat));
   else if (awaiting) {
     const at = myTiles.lastIndexOf(awaiting.tile);
     myTiles = at < 0 ? myTiles : [...myTiles.slice(0, at), ...myTiles.slice(at + 1)];
@@ -352,6 +389,7 @@ export function GameBoard({
   const held = arranged.join();
   useEffect(() => { setOrder(o => o && arranged); }, [held]); // eslint-disable-line react-hooks/exhaustive-deps
   const [lookAt, setLookAt] = useState<number | null>(null); // whose flowers are open
+  const visible = (seat: number) => (seat === hs ? myTiles.length : seatCount(seat) ?? state.hands[seat].length);
   const seatCount = (seat: number) => (dealIntro ? dealtCount(intro.dealt, seat, state.dealerSeat) : undefined);
 
   function throwTile(tile: number, idx: number) {
@@ -375,12 +413,12 @@ export function GameBoard({
   }
 
   const wallProps = {
-    front: dealIntro ? (intro.step === 'flowers' ? usage.front : intro.dealt) : awaiting && !fromBack ? Math.max(0, usage.front - 1) : undefined,
-    back: dealIntro ? (intro.step === 'flowers' ? usage.back : 0) : awaiting ? Math.max(0, usage.back - newFlowers - (fromBack ? 1 : 0)) : undefined,
+    front: dealIntro ? (laid ? usage.front : intro.dealt) : awaiting ? Math.max(0, usage.front - turn.frontLeft) : undefined,
+    back: dealIntro ? (laid ? Math.max(0, usage.back - (opening?.left ?? 0)) : 0) : awaiting ? Math.max(0, usage.back - turn.backLeft) : undefined,
     built: dealIntro ? intro.built : undefined,
     showBreak: !dealIntro || intro.step !== 'build',
-    glowNext: Boolean(awaiting),
-    fromBack: Boolean(awaiting) && fromBack,
+    glowNext: mustDraw,
+    fromBack,
   };
 
   const splash = (anchors?: { x: number; y: number }[]) =>
@@ -388,7 +426,7 @@ export function GameBoard({
 
   // In 3D the card keeps off the walls it is talking about: over the empty rail while they are built and
   // split, just above your hand while it is dealt. Flowers land round the edge, so then the middle is free.
-  const dealSpot = !dealIntro ? null : !in3d || intro.step === 'flowers' ? 'middle' : intro.step === 'deal' ? 'above' : 'rail';
+  const dealSpot = !dealIntro || atDraws ? null : !in3d || intro.step === 'flowers' ? 'middle' : intro.step === 'deal' ? 'above' : 'rail';
   const dealCard = dealSpot && (
     <div
       className={`absolute z-40 flex justify-center ${dealSpot === 'middle' ? 'inset-0 items-center p-3' : 'inset-x-0 px-3 safe-x'}`}
@@ -397,7 +435,7 @@ export function GameBoard({
     >
       <DealCard
         wide={landscape && dealSpot !== 'middle'}
-        step={intro.step}
+        step={intro.step as CardStep}
         state={state}
         dice={dice}
         ready={intro.ready}
@@ -405,7 +443,8 @@ export function GameBoard({
         names={names}
         auto={Boolean(sharedDice)}
         onNext={() => { haptics.tap(); if (intro.last) onDealDone?.(); else intro.next(); }}
-        onSkip={() => onDealDone?.()}
+        draws={opening?.left ?? 0}
+        onSkip={() => { if (drawsStep) intro.toEnd(); else onDealDone?.(); }}
       />
     </div>
   );
@@ -421,11 +460,11 @@ export function GameBoard({
         state={shown}
         dice={dice}
         {...wallProps}
-        handCount={seat => seatCount(seat) ?? state.hands[seat].length}
+        handCount={visible}
         seatName={seatCalled}
         lastIdx={liveLast ? lastIdx : -1}
         compact={!landscape}
-        hideFlowers={dealIntro && intro.step !== 'flowers'}
+        hideFlowers={!laid}
         raise={claimCover}
         animate={!instant}
         onDraw={takeFromWall}
@@ -441,12 +480,12 @@ export function GameBoard({
     <div className="h-full table-frame">
      <div className="relative isolate h-full felt rounded-[0.85rem] overflow-hidden p-1.5">
         <div
-          className={`relative h-full rounded-xl ${awaiting ? 'cursor-pointer' : ''}`}
-          onClick={awaiting ? takeFromWall : undefined}
+          className={`relative h-full rounded-xl ${mustDraw ? 'cursor-pointer' : ''}`}
+          onClick={mustDraw ? takeFromWall : undefined}
         >
          <WallRing state={shown} dice={dice} {...wallProps} />
          <div className="absolute inset-3.5 rounded-lg flex flex-col gap-1.5 min-h-0">
-          {!dealIntro && (
+          {(!dealIntro || atDraws) && (
             <>
               <LastThrown
                 last={liveLast}
@@ -458,7 +497,7 @@ export function GameBoard({
               />
               <div ref={rowsRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pb-1">
                 {[rightSeat, acrossSeat, leftSeat, hs].map(seat => (
-                  <PlayerRow key={seat} state={shown} seat={seat} title={seatTitle(seat)} short={seatCalled(seat)} lastIdx={lastIdx} onOpen={() => { haptics.tap(); setLookAt(seat); }} />
+                  <PlayerRow key={seat} state={shown} seat={seat} tiles={visible(seat)} title={seatTitle(seat)} short={seatCalled(seat)} lastIdx={lastIdx} onOpen={() => { haptics.tap(); setLookAt(seat); }} />
                 ))}
               </div>
             </>
@@ -474,15 +513,18 @@ export function GameBoard({
 
   // --- One line that always says what to do or what just happened ---
   const strip = (() => {
+    if (replacing && opening) return <span>{opening.again ? 'Another one! ' : ''}Replace your flowers: tap the glowing stack in the wall, {opening.left} to go.</span>;
     if (dealIntro) return null;
     if (live.notice) {
       return (
         <>
           {live.notice.tile && <BonusPicture tile={live.notice.tile} className="h-[31px] w-[23px] shrink-0 rounded-[4px]" />}
           <span className="text-amber-200">{live.notice.text}</span>
+          {statusText && isHumanTurn && <span className="ml-auto shrink-0 pl-2 tabular-nums">{statusText}</span>}
         </>
       );
     }
+    if (awaiting && taps > 0) return <span>{statusText ? `${statusText}. ` : ''}{shown.flowers[hs][faceUp - 1]?.kind === 'animal' ? 'An animal' : 'A flower'}! Tap the glowing stack in the wall to replace it.</span>;
     if (awaiting) return <span>{statusText ?? 'Your turn'}. Tap the glowing stack in the wall to draw a tile.</span>;
     if (statusText) return <span>{statusText}</span>;
     const urgent = canAct && (canTsumo || kongActions.length > 0);
@@ -501,8 +543,8 @@ export function GameBoard({
   const btn = 'h-9 min-w-[72px] px-3.5 rounded-lg text-[14px] font-bold active:scale-95 shadow-lg';
   const actions = (
     <>
-      {order && !awaiting && <button onClick={() => { haptics.tap(); setSelected(null); setOrder(null); }} className="h-9 rounded-lg border border-amber-200/30 bg-black/45 px-3 text-[13px] font-semibold text-amber-100 active:scale-95">Sort</button>}
-      {awaiting && <button onClick={takeFromWall} className={`${btn} btn-primary anim-pop`}>Draw</button>}
+      {order && !mustDraw && <button onClick={() => { haptics.tap(); setSelected(null); setOrder(null); }} className="h-9 rounded-lg border border-amber-200/30 bg-black/45 px-3 text-[13px] font-semibold text-amber-100 active:scale-95">Sort</button>}
+      {mustDraw && <button onClick={takeFromWall} className={`${btn} btn-primary anim-pop`}>Draw</button>}
       {canAct && selected && <button onClick={() => throwTile(selected.tile, selected.idx)} className={`${btn} btn-primary anim-pop`}>Throw</button>}
       {canAct && kongActions.map((a, i) => (
         <button key={i} onClick={() => { if (a.type === 'declare_kong') { haptics.select(); onDeclareKong(a.tile); } }} className={`${btn} bg-amber-600 text-white`}>Kong{kongActions.length > 1 && a.type === 'declare_kong' ? ` ${tileName(a.tile)}` : ''}</button>
@@ -567,13 +609,13 @@ export function GameBoard({
       name={seatCalled(seat)}
       wind={windOf(seat)}
       dealer={seat === state.dealerSeat}
-      turn={!dealIntro && state.currentPlayer === seat && state.phase !== 'finished'}
+      turn={dealIntro ? replacing && seat === hs : state.currentPlayer === seat && state.phase !== 'finished'}
       voice={seatNames ? undefined : kakiAt(seat, hs).voice}
       mood={live.moods[seat]}
       net={Math.round(net[seat] * 100) / 100}
       purse={purse}
       change={live.pays ? live.pays.units[seat] * base : undefined}
-      flowers={dealIntro && intro.step !== 'flowers' ? 0 : shown.flowers[seat].length}
+      flowers={laid ? shown.flowers[seat].length : 0}
       onOpen={() => { haptics.tap(); setLookAt(seat); }}
       className={className}
     />
@@ -652,8 +694,10 @@ export function GameBoard({
   );
 }
 
-function DealCard({ wide, step, state, dice, ready, last, names, auto, onNext, onSkip }: {
-  step: ReturnType<typeof useDealIntro>['step'];
+type CardStep = Exclude<DealStep, 'draws'>; // your draws have no card: the strip says what to do
+
+function DealCard({ wide, draws, step, state, dice, ready, last, names, auto, onNext, onSkip }: {
+  step: CardStep;
   state: GameState;
   dice: { a: number; b: number };
   ready: boolean;
@@ -661,6 +705,8 @@ function DealCard({ wide, step, state, dice, ready, last, names, auto, onNext, o
   names: string[];
   /** Online: it moves on by itself, so keep the words short. */
   auto: boolean;
+  /** Replacements you draw yourself next. */
+  draws: number;
   /** Sideways: one low strip, words beside the buttons. */
   wide: boolean;
   onNext: () => void;
@@ -711,7 +757,7 @@ function DealCard({ wide, step, state, dice, ready, last, names, auto, onNext, o
           disabled={!ready}
           className="flex-1 h-9 px-4 whitespace-nowrap btn-primary rounded-lg text-[13px] font-semibold active:scale-[0.98] disabled:opacity-40"
         >
-          {last ? 'Start playing' : 'Next'}
+          {last ? 'Start playing' : step === 'flowers' && draws ? `Draw your ${draws === 1 ? 'replacement' : `${draws} replacements`}` : 'Next'}
         </button>}
       </div>
     </div>

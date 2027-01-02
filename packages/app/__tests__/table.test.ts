@@ -4,7 +4,7 @@ import { animal, flower, season, pung, suit } from '@mahjongkaki/engine';
 import { ALL_PROFILES, aiDecide } from '@mahjongkaki/ai';
 import { beforeFlowers, bonusNote, payNote, tableEvents } from '../src/lib/table-events';
 import { wallLayout } from '../src/components/game/Wall';
-import { CAM_DIST, LONG, TILT, firstRow, layoutTable, toScreen, type Piece, type View } from '../src/components/game/table-layout';
+import { CAM_DIST, LONG, TILT, firstRow, layoutTable, onScreen, toScreen, type Piece, type View } from '../src/components/game/table-layout';
 
 const names = ['You', 'Uncle Hock', 'Auntie Lan', 'Ah Tan'];
 const name = (s: number) => names[s];
@@ -76,8 +76,8 @@ function lateGame(throws: number): GameState {
 }
 
 const box = (v: View, p: Piece) => {
-  const at = toScreen(v, p), k = CAM_DIST / (CAM_DIST - p.z * Math.sin(TILT));
-  const w = p.s * k, h = p.s * LONG * Math.cos(TILT) * k;
+  const at = toScreen(v, p), k = CAM_DIST / (CAM_DIST - p.z * Math.sin(TILT)), across = Math.abs(Math.sin(p.ry)) > 0.5;
+  const w = p.s * (across ? LONG : 1) * k, h = p.s * (across ? 1 : LONG) * Math.cos(TILT) * k;
   return { x0: at.x - w / 2, x1: at.x + w / 2, y0: at.y - h / 2, y1: at.y + h / 2 };
 };
 
@@ -172,4 +172,54 @@ it('your sets never rise into the wall to clear the call bar', () => {
   const { pieces } = layoutTable(g, v, { dice: { a: 1, b: 2 }, handCount: () => 13, lastIdx: -1, raise: 85 });
   const f = pieces.find(p => p.key.startsWith('f0'))!;
   for (const w of pieces.filter(p => p.key[0] === 'w')) expect(Math.abs(w.x - f.x) < (w.s + f.s) / 2 - 1 && Math.abs(w.z - f.z) < ((w.s + f.s) / 2) * LONG - 1 && Math.abs(Math.sin(w.ry)) < 0.5, w.key).toBe(false);
+});
+
+it('the next tile to draw stands out without covering a tile you need to read', () => {
+  const views: View[] = [{ w: 390, h: 492, compact: true, padL: 0, padR: 0 }, { w: 375, h: 380, compact: true, padL: 0, padR: 0 }, { w: 844, h: 278, compact: false, padL: 47, padR: 47 }, { w: 667, h: 263, compact: false, padL: 0, padR: 0 }];
+  const sizes: number[] = [];
+  for (const v of views) for (const n of [0, 24, 50, 70]) for (const a of [1, 3, 6]) for (const fromBack of [false, true]) {
+    const g = { ...bare(), flowers: [[flower('plum'), animal('cat')], [flower('orchid')], [season('winter')], [animal('rat')]], discardLog: Array.from({ length: n }, (_, i) => ({ player: i % 4, tile: i % 34 })) } as GameState;
+    const t = layoutTable(g, v, { dice: { a, b: 4 }, front: 53 + n, back: 3, fromBack, glowNext: true, handCount: () => 13, lastIdx: n - 1 });
+    const big = t.pieces.filter(p => p.key[0] === 'w').sort((x, y) => y.s - x.s)[0];
+    sizes.push(big.s);
+    if (big.s < 15) continue; // squeezed back to the size of the wall
+    const b = onScreen(v, big);
+    expect(Math.hypot(b.x - t.next.x, b.y - t.next.y)).toBeLessThan(0.01);
+    for (const p of t.pieces) if (p.face !== undefined) {
+      const o = onScreen(v, p);
+      expect(Math.abs(b.x - o.x) < (b.w + o.w) / 2 - 1.5 && Math.abs(b.y - o.y) < (b.h + o.h) / 2 - 1.5, `${v.w}x${v.h} ${n} ${p.key}`).toBe(false);
+    }
+  }
+  expect(sizes.filter(x => x > 20).length).toBeGreaterThan(sizes.length * 0.7); // big nearly always
+});
+
+it('the line starts at whoever threw and ends at their tile', () => {
+  const v: View = { w: 390, h: 492, compact: true, padL: 0, padR: 0 };
+  const at = (player: number, lastIdx = 0) => layoutTable({ ...bare(), discardLog: [{ player, tile: 3 }] } as GameState, v, { dice: { a: 3, b: 4 }, handCount: () => 13, lastIdx }).thrown;
+  expect([1, 2, 3].map(p => at(p)!.side)).toEqual(['right', 'top', 'left']);
+  expect(at(3)!.from.x).toBeLessThan(20); expect(at(1)!.from.x).toBeGreaterThan(370); expect(at(2)!.from.y).toBeLessThan(60);
+  expect(at(3, -1)).toBeUndefined(); // somebody took it
+});
+
+it('side players lay their sets in front of their own hand, facing them, and keep them readable', () => {
+  const g = { ...bare(), melds: [[], ...[1, 2, 3].map(() => [pung(suit('dot', 5), true), pung(suit('bamboo', 2), true), pung(suit('character', 9), true)])], flowers: [[], [flower('plum'), animal('cat')], [], [flower('orchid'), animal('rat')]] } as unknown as GameState;
+  for (const v of [{ w: 390, h: 492, compact: true, padL: 0, padR: 0 }, { w: 844, h: 278, compact: false, padL: 47, padR: 47 }] as View[]) {
+    const { pieces } = layoutTable(g, v, { dice: { a: 3, b: 4 }, handCount: () => 4, lastIdx: -1 });
+    for (const [seat, turn] of [[3, -1], [1, 1]]) {
+      const mine = pieces.filter(p => p.key.startsWith(`m${seat}`)), hand = pieces.find(p => p.key.startsWith(`h${seat}`))!;
+      expect(new Set(mine.map(p => p.x)).size).toBeLessThanOrEqual(v.compact ? 1 : 2); // one line, or two on a sideways phone
+      for (const p of mine) { expect(p.ry).toBeCloseTo((turn * Math.PI) / 2); expect(Math.abs(p.x)).toBeLessThan(Math.abs(hand.x)); expect(p.s).toBeGreaterThan(18); }
+      expect(Math.sign(mine[1].z - mine[0].z)).toBe(-turn); // their left to their right
+    }
+  }
+});
+
+it('a very short sideways screen still lays the side sets out on the table', () => {
+  const sets = [pung(suit('dot', 5), true), pung(suit('bamboo', 2), true), pung(suit('character', 9), true)];
+  for (const h of [164, 170, 208, 240]) for (const mine of [[], sets]) {
+    const v: View = { w: 568, h, compact: false, padL: 0, padR: 0 };
+    const g = { ...bare(), humanSeat: 1, melds: [mine, [], [], []] } as unknown as GameState; // the seat on your left holds both markers
+    const { pieces } = layoutTable(g, v, { dice: { a: 3, b: 4 }, handCount: () => 4, lastIdx: -1 });
+    for (const p of pieces.filter(x => x.key.startsWith('m0'))) expect(box(v, p).y0, `${h} ${p.key}`).toBeGreaterThan(30);
+  }
 });

@@ -14,7 +14,7 @@ import { GameBoard, type Taken } from './GameBoard';
 import { ClaimOverlay } from './ClaimOverlay';
 import { OptionsSheet } from './OptionsSheet';
 import { coachClaim } from '../../lib/coach';
-import { useDisplay } from '../../lib/display';
+import { getDisplay, useDisplay } from '../../lib/display';
 import { kakiNames } from '../../lib/kaki';
 import { RoundResult } from './RoundResult';
 import { STAKE_PRESETS } from '@mahjongkaki/engine';
@@ -34,7 +34,9 @@ function startHand(match: MatchState): GameState {
 }
 
 export function PlayTab() {
-  const { coach, showDeal } = useDisplay();
+  const { coach, showDeal, drawYourself } = useDisplay();
+  // Even without the deal shown, your own flowers still wait for you to replace them.
+  const opens = (gs: GameState) => showDeal || (drawYourself && gs.flowers[gs.humanSeat].length > 0);
   const [view, setView] = useState<PlayView>('setup');
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [match, setMatch] = useState<MatchState | null>(null);
@@ -100,6 +102,7 @@ export function PlayTab() {
           if (gs && m && Array.isArray(gs.hands) && gs.phase && gs.phase !== 'finished') {
             saveIdRef.current = save.id ?? null;
             takenRef.current = parsed.taken ?? null;
+            setDealing(getDisplay().drawYourself && parsed.taken?.opening !== undefined); // flowers still to replace
             setMatch(m);
             setGameState(gs);
             setView('playing');
@@ -151,7 +154,7 @@ export function PlayTab() {
     setMatch(m);
     setGameState(gs);
     setDeltas(null);
-    setDealing(showDeal);
+    setDealing(opens(gs));
     setView('playing');
     void persistSave(gs, m);
   }
@@ -244,7 +247,7 @@ export function PlayTab() {
     takenRef.current = null;
     setGameState(gs);
     setDeltas(null);
-    setDealing(showDeal);
+    setDealing(opens(gs));
     setView('playing');
     void persistSave(gs, match);
   }

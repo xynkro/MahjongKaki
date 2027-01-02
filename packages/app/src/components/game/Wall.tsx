@@ -149,15 +149,17 @@ export function WallRing({ state, dice, front, back, built, showBreak, glowNext,
   );
 }
 
-export type DealStep = 'build' | 'dice' | 'deal' | 'flowers';
+/** 'draws' is yours: you take the replacements for your own flowers. */
+export type DealStep = 'build' | 'dice' | 'deal' | 'flowers' | 'draws';
 
 // Online nobody taps Next: each step stays up this long once it has finished moving. With the
 // animations it comes to about 12 s, inside the server's DEAL_MS.
-const LINGER_MS: Record<DealStep, number> = { build: 1000, dice: 3000, deal: 500, flowers: 2000 };
+const LINGER_MS: Record<DealStep, number> = { build: 1000, dice: 3000, deal: 500, flowers: 2000, draws: 0 };
 
 /** Drives the deal intro: builds the wall, rolls, breaks it, then deals tile by tile. */
-export function useDealIntro(active: boolean, state: GameState, hasFlowers: boolean, autoDone?: () => void) {
-  const steps: DealStep[] = hasFlowers ? ['build', 'dice', 'deal', 'flowers'] : ['build', 'dice', 'deal'];
+export function useDealIntro(active: boolean, state: GameState, hasFlowers: boolean, autoDone?: () => void, { show = true, draws = false } = {}) {
+  const shown: DealStep[] = hasFlowers ? ['build', 'dice', 'deal', 'flowers'] : ['build', 'dice', 'deal'];
+  const steps: DealStep[] = !draws ? shown : show ? [...shown, 'draws'] : ['draws'];
   const [i, setI] = useState(0);
   const [built, setBuilt] = useState(0);
   const [dealt, setDealt] = useState(0);
@@ -177,7 +179,7 @@ export function useDealIntro(active: boolean, state: GameState, hasFlowers: bool
     }
   }, [active, step, built, dealt, ringLen]);
 
-  const ready = (step === 'build' && built >= ringLen) || step === 'dice' || (step === 'deal' && dealt >= DEAL_TOTAL) || step === 'flowers';
+  const ready = (step === 'build' && built >= ringLen) || step === 'dice' || (step === 'deal' && dealt >= DEAL_TOTAL) || step === 'flowers' || step === 'draws';
   const last = i === steps.length - 1;
   useEffect(() => {
     if (!active || !autoDone || !ready) return;
@@ -192,6 +194,7 @@ export function useDealIntro(active: boolean, state: GameState, hasFlowers: bool
     ready,
     last,
     next: () => setI(n => Math.min(steps.length - 1, n + 1)),
+    toEnd: () => setI(steps.length - 1),
   };
 }
 const d0 = (dealt: number) => (dealt < 48 ? 260 : 200);

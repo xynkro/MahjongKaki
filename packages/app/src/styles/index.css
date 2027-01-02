@@ -516,11 +516,13 @@
   100% { transform: translate(-50%, -62%) scale(1) rotate(-4deg); opacity: 0; }
 }
 /* 3D table: the stack you draw from next, pulsing gold. */
-.wall-next-3d { width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 5px; animation: wallNext3d 0.9s ease-in-out infinite; }
+.wall-next-3d { transform: translate(-50%, -50%); border-radius: 5px; animation: wallNext3d 0.9s ease-in-out infinite; }
 @keyframes wallNext3d {
-  0%, 100% { background: #3f8f66; box-shadow: 0 0 0 3px #f4c76a, 0 0 16px 4px rgba(244, 199, 106, 0.8); }
-  50% { background: #6cbf91; box-shadow: 0 0 0 5px #ffe08a, 0 0 30px 10px rgba(255, 211, 106, 0.9); }
+  0%, 100% { box-shadow: 0 0 0 3px #f4c76a, 0 0 16px 4px rgba(244, 199, 106, 0.8); }
+  50% { box-shadow: 0 0 0 5px #ffe08a, 0 0 30px 10px rgba(255, 211, 106, 0.9); }
 }
+.throw-line { animation: throwLine 0.25s ease-out backwards; }
+@keyframes throwLine { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .wall-next-3d { animation: none; background: #6cbf91; box-shadow: 0 0 0 4px #f4c76a, 0 0 18px 6px rgba(244, 199, 106, 0.85); }
+  .wall-next-3d { animation: none; box-shadow: 0 0 0 4px #f4c76a, 0 0 18px 6px rgba(244, 199, 106, 0.85); }
 }
