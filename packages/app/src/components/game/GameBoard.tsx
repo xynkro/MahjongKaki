@@ -292,7 +292,12 @@ export function GameBoard({
   // Upright, the call bar reaches over the table: measure how far, so your sets and flowers can move clear.
   const railRef = useRef<HTMLDivElement>(null);
   const [claimCover, setClaimCover] = useState(0);
-  const calling = !landscape && state.phase === 'claim' && availableActions.length > 0 && state.pendingClaims.some(c => c.player === hs);
+  const canCall = state.phase === 'claim' && availableActions.length > 0 && state.pendingClaims.some(c => c.player === hs);
+  const calling = !landscape && canCall;
+  // The two moments the table waits for you.
+  useEffect(() => { if (canCall) sound.chance(in3d && !instant ? FLIGHT_MS / 1000 + 0.12 : 0); }, [canCall, state.turnCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = awaiting !== null && !dealIntro;
+  useEffect(() => { if (waiting) sound.turn(); }, [waiting]);
   useLayoutEffect(() => {
     const bar = calling ? document.querySelector<HTMLElement>('.claim-sheet') : null;
     setClaimCover(bar && railRef.current ? Math.max(0, Math.round(railRef.current.getBoundingClientRect().top - bar.offsetTop) + 4) : 0);
@@ -375,14 +380,23 @@ export function GameBoard({
     built: dealIntro ? intro.built : undefined,
     showBreak: !dealIntro || intro.step !== 'build',
     glowNext: Boolean(awaiting),
+    fromBack: Boolean(awaiting) && fromBack,
   };
 
   const splash = (anchors?: { x: number; y: number }[]) =>
     live.shout && <CallSplash key={live.shout.id} call={live.shout.call} at={anchors?.[live.shout.seat]} />;
 
-  const dealCard = dealIntro && (
-    <div className="absolute inset-0 z-20 flex items-center justify-center p-3" onClick={e => e.stopPropagation()}>
+  // In 3D the card keeps off the walls it is talking about: over the empty rail while they are built and
+  // split, just above your hand while it is dealt. Flowers land round the edge, so then the middle is free.
+  const dealSpot = !dealIntro ? null : !in3d || intro.step === 'flowers' ? 'middle' : intro.step === 'deal' ? 'above' : 'rail';
+  const dealCard = dealSpot && (
+    <div
+      className={`absolute z-40 flex justify-center ${dealSpot === 'middle' ? 'inset-0 items-center p-3' : 'inset-x-0 px-3 safe-x'}`}
+      style={dealSpot === 'middle' ? undefined : { bottom: dealSpot === 'above' ? (landscape ? 76 : -48 /* over the empty status strip */) : 'calc(env(safe-area-inset-bottom) + 0.5rem)' }}
+      onClick={e => e.stopPropagation()}
+    >
       <DealCard
+        wide={landscape && dealSpot !== 'middle'}
         step={intro.step}
         state={state}
         dice={dice}
@@ -420,7 +434,7 @@ export function GameBoard({
       >
         {splash}
       </Table3D>
-      {dealCard}
+      {(dealSpot === 'middle' || (dealSpot === 'above' && !landscape)) && dealCard}
       {seatSheet}
     </div>
   ) : (
@@ -439,7 +453,7 @@ export function GameBoard({
                 takenBy={lastTaken ? seatTitle(state.currentPlayer) : null}
                 who={liveLast ? seatTitle(liveLast.player) : ''}
                 wind={liveLast ? WIND_CHARS[windOf(liveLast.player)] : ''}
-                wallLeft={state.wall.length + (awaiting ? 1 : 0)}
+                wallLeft={state.wall.length + (awaiting && !fromBack ? 1 : 0)}
                 animCls={liveLast && !instant ? discDir(liveLast.player, hs) : ''}
               />
               <div ref={rowsRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pb-1">
@@ -564,7 +578,7 @@ export function GameBoard({
       className={className}
     />
   );
-  const roundInfo = <>{WIND_CHARS[state.prevailingWind]} {WIND_EN[state.prevailingWind]} round · {state.wall.length + (awaiting ? 1 : 0)} left</>;
+  const roundInfo = <>{WIND_CHARS[state.prevailingWind]} {WIND_EN[state.prevailingWind]} round · {state.wall.length + (awaiting && !fromBack ? 1 : 0)} left</>;
 
   const overlays = (
     <>
@@ -612,6 +626,7 @@ export function GameBoard({
         <div className="table-rail absolute inset-x-0 bottom-0 z-20 h-[112px] flex items-end justify-center px-2 pb-1 pointer-events-none">
           <div className="min-w-0 pointer-events-auto">{hand}</div>
         </div>
+        {dealSpot !== 'middle' && dealCard}
         {overlays}
       </div>
     );
@@ -629,12 +644,13 @@ export function GameBoard({
         <div className="min-h-[44px] mb-1.5 flex flex-col justify-center">{stripRow}</div>
         <div className="flex justify-center min-h-[140px] items-end"><div style={{ maxWidth: (order ? Math.max(Math.ceil(arranged.length / 2), arranged.length > 7 ? 0 : 7) : firstRow(myTiles)) * 50 }}>{hand}</div></div>
       </div>
+      {dealSpot === 'rail' && dealCard}
       {overlays}
     </div>
   );
 }
 
-function DealCard({ step, state, dice, ready, last, names, auto, onNext, onSkip }: {
+function DealCard({ wide, step, state, dice, ready, last, names, auto, onNext, onSkip }: {
   step: ReturnType<typeof useDealIntro>['step'];
   state: GameState;
   dice: { a: number; b: number };
@@ -643,6 +659,8 @@ function DealCard({ step, state, dice, ready, last, names, auto, onNext, onSkip 
   names: string[];
   /** Online: it moves on by itself, so keep the words short. */
   auto: boolean;
+  /** Sideways: one low strip, words beside the buttons. */
+  wide: boolean;
   onNext: () => void;
   onSkip: () => void;
 }) {
@@ -681,15 +699,15 @@ function DealCard({ step, state, dice, ready, last, names, auto, onNext, onSkip 
   };
   const copy = auto ? short : long;
   return (
-    <div className="w-full max-w-[430px] rounded-xl bg-surface border border-line px-3 py-2 shadow-2xl anim-pop" role="status" aria-live="polite">
-      {step === 'dice' && <div className="mb-1.5 flex justify-center gap-3"><DiceFace value={dice.a} /><DiceFace value={dice.b} /></div>}
-      <p className="text-[13px] leading-snug text-ink"><span className="font-semibold text-accent">{copy[step].title}. </span>{copy[step].body}</p>
-      <div className="mt-1.5 flex gap-2">
+    <div className={`w-full rounded-xl bg-surface border border-line px-3 py-2 shadow-2xl anim-pop ${wide ? 'max-w-[720px] flex items-center gap-3' : 'max-w-[430px]'}`} role="status" aria-live="polite">
+      {step === 'dice' && <div className={`flex justify-center ${wide ? 'gap-1.5 shrink-0' : 'mb-1.5 gap-3'}`}><DiceFace value={dice.a} /><DiceFace value={dice.b} /></div>}
+      <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink"><span className="font-semibold text-accent">{copy[step].title}. </span>{copy[step].body}</p>
+      <div className={`flex gap-2 ${wide ? 'shrink-0' : 'mt-1.5'}`}>
         <button onClick={onSkip} className="h-9 px-3 rounded-lg text-[13px] text-mute active:scale-95">Skip</button>
         {!auto && <button
           onClick={onNext}
           disabled={!ready}
-          className="flex-1 h-9 btn-primary rounded-lg text-[13px] font-semibold active:scale-[0.98] disabled:opacity-40"
+          className="flex-1 h-9 px-4 whitespace-nowrap btn-primary rounded-lg text-[13px] font-semibold active:scale-[0.98] disabled:opacity-40"
         >
           {last ? 'Start playing' : 'Next'}
         </button>}

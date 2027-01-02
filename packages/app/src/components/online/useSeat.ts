@@ -40,7 +40,7 @@ export function useSeat(code: string, seat: number): Seat {
   const [frame, setFrame] = useState<{ game: GameState; actions: GameAction[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [clock, setClock] = useState<{ deadline: number; left: number } | null>(null);
   const [dealing, setDealing] = useState(false);
 
   const queue = useRef<FrameView[]>([]);
@@ -137,18 +137,21 @@ export function useSeat(code: string, seat: number): Seat {
   // The clock: show the countdown, and once it runs out nudge the server, which checks for itself.
   const deadline = view?.deadline ?? null;
   useEffect(() => {
-    if (deadline === null) { setSecondsLeft(null); return; }
+    if (deadline === null) return;
     let nudged = 0;
-    const id = setInterval(() => {
+    const look = () => {
       const now = Date.now() + clockOffset.current;
-      setSecondsLeft(Math.max(0, Math.ceil((deadline - now) / 1000)));
+      setClock({ deadline, left: Math.max(0, Math.ceil((deadline - now) / 1000)) });
       if (now >= deadline + 1000 && now - nudged > 5000) {
         nudged = now;
         tickRoom(code).catch(() => { /* retried next round */ });
       }
-    }, 500);
+    };
+    look();
+    const id = setInterval(look, 500);
     return () => clearInterval(id);
   }, [deadline, code]);
+  const secondsLeft = clock && clock.deadline === deadline ? clock.left : null; // never the last player's time
 
   const back = useCallback(() => { comeBack(code).catch(() => { /* retried on next visibility change */ }); }, [code]);
 

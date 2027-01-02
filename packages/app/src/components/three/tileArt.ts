@@ -11,7 +11,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { indexToTile, type PlayTile } from '@mahjongkaki/engine';
-import { TileFace } from '../game/TileFace';
+import type { TileMode } from '../../lib/display';
+import { TileFace, beginnerTag, honourName } from '../game/TileFace';
 
 export const FACE_W = 504;
 export const FACE_H = 720;
@@ -20,7 +21,39 @@ const CN_NUM = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九
 const WIND_CHAR = { east: '東', south: '南', west: '西', north: '北' } as const;
 const CHAR_INK = '#b5392a';
 
-export async function drawTileFace(index: number): Promise<HTMLCanvasElement> {
+/** The face with whatever words the player wants on it. */
+export async function drawTileFace(index: number, labels: TileMode): Promise<HTMLCanvasElement> {
+  const face = await drawBareFace(index);
+  const t = indexToTile(index), honour = labels === 'beginner' ? honourName(t) : null;
+  if (!honour && (labels === 'classic' || t.kind !== 'suit')) return face;
+  const canvas = document.createElement('canvas');
+  canvas.width = FACE_W;
+  canvas.height = FACE_H;
+  const g = canvas.getContext('2d')!;
+  const label = (text: string, color: string, size: number, x: number, y: number) => {
+    g.font = `800 ${size}px ${getComputedStyle(document.body).fontFamily}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = color;
+    g.fillText(text, x, y);
+  };
+  if (honour) {
+    const k = 0.78; // make room for the English name on top
+    g.drawImage(face, (FACE_W * (1 - k)) / 2, FACE_H * (1 - k), FACE_W * k, FACE_H * k);
+    label(honour.en, honour.color, 168, FACE_W / 2, 102);
+    return canvas;
+  }
+  // The same corner number TileFace shows, large enough to read on a small tile. The picture shrinks
+  // into the opposite corner to make room, so every pip and stroke still shows.
+  const tag = beginnerTag(t), low = t.kind === 'suit' && t.suit === 'character', w = 181, h = 237;
+  const x = low ? FACE_W - w : 0, y = low ? FACE_H - h : 0;
+  const k = 0.8;
+  g.drawImage(face, low ? 0 : FACE_W * (1 - k), low ? 0 : FACE_H * (1 - k), FACE_W * k, FACE_H * k);
+  label(tag.label, tag.color, 242, x + w / 2, y + 127);
+  return canvas;
+}
+
+async function drawBareFace(index: number): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
   canvas.width = FACE_W;
   canvas.height = FACE_H;

@@ -6,9 +6,12 @@ class FakeContext {
   static made: FakeContext[] = [];
   state = 'suspended'; sampleRate = 48000; currentTime = 0; destination = {};
   constructor(public sessionAtStart = (navigator as unknown as { audioSession: { type: string } }).audioSession.type) { FakeContext.made.push(this); }
-  node = () => ({ gain: { value: 0 }, connect() {}, start() {}, buffer: null });
-  createGain = this.node; createDynamicsCompressor = this.node; createBufferSource = this.node;
-  createBuffer = () => ({});
+  node = () => {
+    const param = () => ({ value: 0, setTargetAtTime() {} });
+    return { gain: param(), playbackRate: param(), pan: param(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(), connect() {}, start() {}, buffer: null };
+  };
+  createGain = this.node; createDynamicsCompressor = this.node; createBufferSource = this.node; createConvolver = this.node; createStereoPanner = this.node;
+  createBuffer = (_: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
   decodeAudioData = async () => ({});
   resume = async () => { if (!FakeContext.stuck) this.state = 'running'; };
   close = async () => { this.state = 'closed'; };
@@ -61,5 +64,42 @@ describe('sound on an iPhone', () => {
     expect([FakeContext.made.length, session.type]).toEqual([1, 'auto']);
     sound.setEnabled(true); tap();
     expect([FakeContext.made.length, session.type]).toEqual([2, 'playback']);
+  });
+});
+
+describe('the sounds themselves', () => {
+  const RATE = 48000;
+  const peak = (ch: Float32Array[]) => Math.max(...ch.map(c => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+  /** Share of a sound's energy above a pitch, by summing what a one-pole filter lets through. */
+  const above = (x: Float32Array, hz: number) => {
+    const k = 1 - Math.exp((-2 * Math.PI * hz) / RATE);
+    let low = 0, hi = 0, all = 0;
+    for (const v of x) { low += k * (v - low); hi += (v - low) ** 2; all += v * v; }
+    return hi / all;
+  };
+
+  it('never clip, never end in a click, never go wrong', async () => {
+    const b = await import('../src/lib/sound-bank');
+    const all = [b.onFelt(RATE, 1), b.onTile(RATE, 2), b.slide(RATE, 1), b.wash(RATE), b.diceRoll(RATE), b.chip(RATE, 1), b.wood(RATE), b.pluck(RATE, 392), b.bell(RATE, 1318), b.gong(RATE), b.room(RATE)];
+    for (const s of all) {
+      expect(s.every(c => c.every(Number.isFinite))).toBe(true);
+      expect(peak(s)).toBeLessThanOrEqual(0.901);
+      expect(Math.abs(s[0][s[0].length - 1])).toBeLessThan(0.001);
+    }
+  });
+
+  it('a thrown tile can be heard on a phone speaker, which plays little under 400 Hz', async () => {
+    const { onFelt } = await import('../src/lib/sound-bank');
+    for (const seed of [1, 2, 3, 4, 5]) expect(above(onFelt(RATE, seed)[0], 400)).toBeGreaterThan(0.6);
+  });
+
+  it('strings are in tune', async () => {
+    const { pluck } = await import('../src/lib/sound-bank');
+    for (const f of [196, 392, 784]) {
+      const x = pluck(RATE, f)[0].slice(4800, 24000), c = RATE / f;
+      let best = 0, top = -Infinity;
+      for (let lag = Math.floor(c * 0.8); lag < c * 1.25; lag++) { let sum = 0; for (let i = 0; i + lag < x.length; i++) sum += x[i] * x[i + lag]; if (sum > top) { top = sum; best = lag; } }
+      expect(Math.abs(best - c)).toBeLessThan(1);
+    }
   });
 });

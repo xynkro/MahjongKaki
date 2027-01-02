@@ -20,6 +20,7 @@ interface TableProps {
   built?: number;
   showBreak?: boolean;
   glowNext?: boolean;
+  fromBack?: boolean;
   /** Tiles each seat holds right now (the deal intro shows fewer). */
   handCount: (seat: number) => number;
   seatName: (seat: number) => string;
@@ -70,7 +71,7 @@ export function Table3D(props: TableProps) {
   useEffect(() => {
     let off = false;
     import('../three/table')
-      .then(m => (off ? null : m.createTable(host.current!, { beginner: tileMode === 'beginner', lost: () => { if (!off) onFail(); } })))
+      .then(m => (off ? null : m.createTable(host.current!, { labels: tileMode, lost: () => { if (!off) onFail(); } })))
       .then(t => {
         if (!t) return;
         if (off) { t.dispose(); return; }
@@ -85,7 +86,7 @@ export function Table3D(props: TableProps) {
   const layout = useMemo(
     () => (view ? layoutTable(state, view, props) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, view, props.front, props.back, props.built, props.showBreak, props.lastIdx, props.hideFlowers, props.raise, props.dice, [0, 1, 2, 3].map(props.handCount).join()],
+    [state, view, props.front, props.back, props.fromBack, props.built, props.showBreak, props.lastIdx, props.hideFlowers, props.raise, props.dice, [0, 1, 2, 3].map(props.handCount).join()],
   );
   useEffect(() => {
     if (!layout || !handle.current) return;

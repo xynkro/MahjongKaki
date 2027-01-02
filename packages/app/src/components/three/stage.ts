@@ -21,6 +21,8 @@ export interface Stage {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
   readonly renderer: WebGLRenderer;
+  /** Changes the pixel ratio, for a phone that can't keep up. */
+  sharpness(ratio: number): void;
   /** Renders one frame (no loop). */
   render(): void;
   dispose(): void;
@@ -37,6 +39,8 @@ interface StageOptions {
   place?: (camera: PerspectiveCamera, w: number, h: number) => void;
   /** Fraction of the room-environment light applied to PBR materials. */
   envIntensity: number;
+  /** What shiny things reflect. Defaults to three's neutral studio. */
+  room?: () => Scene;
   /** Fired once if the GL context is lost; the stage is unusable afterwards. */
   onLost: () => void;
 }
@@ -63,13 +67,13 @@ export function createStage(container: HTMLElement, o: StageOptions): Stage {
   const dir = new Vector3(...o.direction).normalize();
 
   // Soft studio reflections so the ivory reads as glossy bone, not flat paint.
-  const room = new RoomEnvironment();
+  const room = o.room?.() ?? new RoomEnvironment();
   const pmrem = new PMREMGenerator(renderer);
   const envRT: WebGLRenderTarget = pmrem.fromScene(room, 0.04);
   scene.environment = envRT.texture;
   scene.environmentIntensity = o.envIntensity;
   pmrem.dispose();
-  room.dispose();
+  clear(room);
 
   const fit = () => {
     const w = Math.max(container.clientWidth, 1);
@@ -103,19 +107,25 @@ export function createStage(container: HTMLElement, o: StageOptions): Stage {
     disposed = true;
     ro.disconnect();
     canvas.removeEventListener('webglcontextlost', onLost);
-    scene.traverse(node => {
-      const m = node as Mesh;
-      if (!m.isMesh) return;
-      m.geometry.dispose();
-      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) disposeMaterial(mat);
-    });
+    clear(scene);
     envRT.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     canvas.remove();
   };
 
-  return { canvas, scene, camera, renderer, render, dispose };
+  const sharpness = (ratio: number) => { renderer.setPixelRatio(ratio); fit(); };
+  return { canvas, scene, camera, renderer, sharpness, render, dispose };
+}
+
+/** Frees everything drawn in a scene: meshes and particles. */
+function clear(scene: Scene): void {
+  scene.traverse(node => {
+    const m = node as Mesh;
+    if (!m.geometry) return;
+    m.geometry.dispose();
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) disposeMaterial(mat);
+  });
 }
 
 function disposeMaterial(mat: Material): void {

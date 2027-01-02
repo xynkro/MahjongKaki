@@ -62,6 +62,8 @@ interface RingProps {
   showBreak?: boolean;
   /** Glow the next stack to draw from (your turn to draw). */
   glowNext?: boolean;
+  /** That draw replaces a kong's fourth tile, so it comes from the other end of the wall. */
+  fromBack?: boolean;
 }
 
 export interface WallLayout {
@@ -74,12 +76,12 @@ export interface WallLayout {
   brk: number;
   /** Tiles still standing in each stack (0, 1 or 2), by ring index. */
   left: number[];
-  /** The stack the next normal draw comes from. */
+  /** The stack the next draw comes from. */
   next: number;
 }
 
 /** Where every stack of the wall is and how many tiles each still holds. Shared by the flat and 3D tables. */
-export function wallLayout(state: GameState, dice: Dice, front?: number, back?: number): WallLayout {
+export function wallLayout(state: GameState, dice: Dice, front?: number, back?: number, fromBack = false): WallLayout {
   const hs = state.humanSeat;
   const total = totalTiles(state);
   // Clockwise on screen, each side starting at its owner's right-hand end.
@@ -102,13 +104,13 @@ export function wallLayout(state: GameState, dice: Dice, front?: number, back?: 
   const left = new Array<number>(len).fill(2);
   for (let k = 0; 2 * k < f; k++) left[(brk + k) % len] -= Math.min(2, f - 2 * k);
   for (let k = 0; 2 * k < bk; k++) left[(brk - 1 - k + len * 2) % len] -= Math.min(2, bk - 2 * k);
-  const next = (brk + Math.floor(f / 2)) % len;
+  const next = (fromBack ? brk - 1 - Math.floor(bk / 2) + len * 2 : brk + Math.floor(f / 2)) % len;
   return { sides, starts, len, brk, left, next };
 }
 
 /** The four walls, laid out as a frame around the discard pool. Your wall is the bottom one. */
-export function WallRing({ state, dice, front, back, built, showBreak, glowNext }: RingProps) {
-  const { sides, starts, len, brk, left, next } = wallLayout(state, dice, front, back);
+export function WallRing({ state, dice, front, back, built, showBreak, glowNext, fromBack }: RingProps) {
+  const { sides, starts, len, brk, left, next } = wallLayout(state, dice, front, back, fromBack);
 
   const stack = (i: number, side: 'top' | 'bottom' | 'left' | 'right') => {
     const horizontal = side === 'top' || side === 'bottom';

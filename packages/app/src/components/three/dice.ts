@@ -4,10 +4,11 @@
 // Calm by design (no sparkle, no money, no celebration). Lazy chunk only.
 import {
   CircleGeometry, DirectionalLight, DoubleSide, HemisphereLight, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Vector3,
+  MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Vector2, Vector3,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp01, createStage, easeOutCubic, runAnimation, shadowTexture } from './stage';
+import { lampRoom, plainShader, surfaceMaps } from './surfaces';
 
 export type DiceValues = [number, number, number];
 
@@ -74,7 +75,8 @@ export function createDiceStage(container: HTMLElement, hooks: { lost: () => voi
     direction: [0, 1, 0.5],
     target: [0, 0.2, 0],
     fit: [4.6, 2.3],
-    envIntensity: 0.35,
+    envIntensity: 0.5,
+    room: lampRoom,
     onLost: () => { dispose(); hooks.lost(); },
   });
   const { scene, render } = stage;
@@ -83,7 +85,11 @@ export function createDiceStage(container: HTMLElement, hooks: { lost: () => voi
   key.position.set(-2.5, 5, 3);
   scene.add(key, new HemisphereLight(0xfff3dc, 0x2a3a30, 0.7));
 
-  const ivory = new MeshPhysicalMaterial({ color: 0xfbf4e4, roughness: 0.36, clearcoat: 0.4, clearcoatRoughness: 0.3 });
+  const { grainNormal, grainOrm } = surfaceMaps();
+  const ivory = new MeshPhysicalMaterial({
+    color: 0xfbf4e4, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.25, normalMap: grainNormal, normalScale: new Vector2(0.12, 0.12), roughnessMap: grainOrm,
+  });
+  plainShader(ivory);
   const pipMat = (color: number) => new MeshStandardMaterial({
     color, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });

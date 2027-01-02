@@ -3,6 +3,7 @@ import { applyAction, createGame, type GameState } from '@mahjongkaki/game';
 import { animal, flower, season, pung, suit } from '@mahjongkaki/engine';
 import { ALL_PROFILES, aiDecide } from '@mahjongkaki/ai';
 import { beforeFlowers, bonusNote, payNote, tableEvents } from '../src/lib/table-events';
+import { wallLayout } from '../src/components/game/Wall';
 import { CAM_DIST, LONG, TILT, firstRow, layoutTable, toScreen, type Piece, type View } from '../src/components/game/table-layout';
 
 const names = ['You', 'Uncle Hock', 'Auntie Lan', 'Ah Tan'];
@@ -123,4 +124,52 @@ describe.each([
       expect(ox > 2 && oy > 2, `${a.key} over ${b.key}`).toBe(false);
     }
   });
+});
+
+it('a throw stays where it landed as the walls are pushed apart, until the one change of size', () => {
+  for (const v of [{ w: 844, h: 278, compact: false, padL: 47, padR: 47 }, { w: 390, h: 492, compact: true, padL: 0, padR: 0 }] as View[]) {
+    const at = (n: number) => layoutTable({ ...bare(), discardLog: Array.from({ length: n }, (_, i) => ({ player: i % 4, tile: i % 34 })) } as GameState, v, { dice: { a: 3, b: 4 }, handCount: () => 13, lastIdx: -1 });
+    const spots = (n: number, upTo: number) => at(n).pieces.filter(p => p.key[0] === 'd').slice(0, upTo).map(p => [Math.round(p.x) + 0, Math.round(p.z) + 0]);
+    for (const [from, to] of [[1, 27], [28, 66], [67, 80]]) for (let n = from; n < to; n++) expect(spots(n + 1, n), `${v.w}: throw ${n + 1}`).toEqual(spots(n, n));
+    expect(at(10).throwWidth).toBeGreaterThan(at(40).throwWidth);
+  }
+});
+
+it('the walls ring the throws, and never touch them', () => {
+  for (const v of [{ w: 844, h: 278, compact: false, padL: 47, padR: 47 }, { w: 667, h: 263, compact: false, padL: 0, padR: 0 }, { w: 390, h: 492, compact: true, padL: 0, padR: 0 }] as View[]) for (const n of [0, 20, 27, 28, 45, 60, 70]) {
+    const g = { ...bare(), discardLog: Array.from({ length: n }, (_, i) => ({ player: i % 4, tile: i % 34 })) } as GameState;
+    const { pieces } = layoutTable(g, v, { dice: { a: 3, b: 4 }, handCount: () => 13, lastIdx: -1 });
+    const half = (p: Piece) => (Math.abs(Math.sin(p.ry)) > 0.5 ? { x: (p.s * LONG) / 2, z: p.s / 2 } : { x: p.s / 2, z: (p.s * LONG) / 2 });
+    for (const w of pieces.filter(p => p.key[0] === 'w')) for (const d of pieces.filter(p => /^[dmf]/.test(p.key))) {
+      const a = half(w), b = half(d);
+      expect(Math.abs(w.x - d.x) < a.x + b.x - 1 && Math.abs(w.z - d.z) < a.z + b.z - 1, `${v.w}x${v.h}, ${n} thrown: ${w.key} on ${d.key}`).toBe(false);
+    }
+    const low = pieces.filter(p => /^w.*-0$/.test(p.key));
+    for (const w of low) for (const u of low) if (w.key < u.key) {
+      const a = half(w), b = half(u);
+      expect(Math.abs(w.x - u.x) < a.x + b.x - 1 && Math.abs(w.z - u.z) < a.z + b.z - 1, `${v.w}x${v.h}, ${n} thrown: ${w.key} on ${u.key}`).toBe(false);
+    }
+  }
+});
+
+it('claiming a throw does not change the size of the others', () => {
+  const v: View = { w: 844, h: 278, compact: false, padL: 47, padR: 47 };
+  const at = (n: number, sets: number) => layoutTable({ ...bare(), melds: [Array.from({ length: sets }, () => ({ type: 'pung', tiles: [] })), [], [], []], discardLog: Array.from({ length: n }, (_, i) => ({ player: i % 4, tile: i % 34 })) } as unknown as GameState, v, { dice: { a: 3, b: 4 }, handCount: () => 13, lastIdx: -1 });
+  expect(at(27, 1).throwWidth).toBe(at(28, 0).throwWidth);
+});
+
+it('a kong replacement is drawn from the other end of the wall', () => {
+  const at = (fromBack: boolean) => wallLayout(bare(), { a: 3, b: 4 }, 53, 2, fromBack);
+  const { brk, len, left, next } = at(true);
+  expect(next).toBe((brk - 2 + len) % len);
+  expect(left[next]).toBe(2);
+  expect(at(false).next).toBe((brk + 26) % len);
+});
+
+it('your sets never rise into the wall to clear the call bar', () => {
+  const v: View = { w: 375, h: 380, compact: true, padL: 0, padR: 0 };
+  const g = { ...bare(), flowers: [[{ kind: 'animal', animal: 'cat' }], [], [], []], discardLog: Array.from({ length: 10 }, (_, i) => ({ player: i % 4, tile: i })) } as unknown as GameState;
+  const { pieces } = layoutTable(g, v, { dice: { a: 1, b: 2 }, handCount: () => 13, lastIdx: -1, raise: 85 });
+  const f = pieces.find(p => p.key.startsWith('f0'))!;
+  for (const w of pieces.filter(p => p.key[0] === 'w')) expect(Math.abs(w.x - f.x) < (w.s + f.s) / 2 - 1 && Math.abs(w.z - f.z) < ((w.s + f.s) / 2) * LONG - 1 && Math.abs(Math.sin(w.ry)) < 0.5, w.key).toBe(false);
 });

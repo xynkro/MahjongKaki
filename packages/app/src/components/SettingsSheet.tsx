@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useState, type ReactNode } from 'reac
 import { type RulesConfig } from '@mahjongkaki/engine';
 import { useRules, setRule, resetRules } from '../lib/settings';
 import { SoundOptions } from './SoundOptions';
-import { useDisplay, setDisplay } from '../lib/display';
+import { useDisplay, setDisplay, type TileMode } from '../lib/display';
 import { haptics, sound, setHapticsEnabled, hapticsEnabled } from '../lib/haptics';
 import { useTheme, setTheme } from '../lib/theme';
 
@@ -34,6 +34,21 @@ export function Toggle({ value, onChange }: { value: boolean; onChange: (v: bool
         className={`absolute left-0 top-0.5 h-6 w-6 rounded-full bg-slate-100 transition-transform ${value ? 'translate-x-[22px]' : 'translate-x-0.5'}`}
       />
     </button>
+  );
+}
+
+/** What is printed on the tiles besides the Chinese. Shared with the game options. */
+export function TileLabels() {
+  const { tileMode } = useDisplay();
+  const what: Record<TileMode, string> = {
+    beginner: 'English names on winds and dragons, small numbers on the rest.',
+    numbers: 'No English words. Small numbers stay on the suit tiles.',
+    classic: 'Just the tiles, as in a real set.',
+  };
+  return (
+    <Row label="Words on the tiles" desc={what[tileMode]}>
+      <Segmented options={[{ value: 'beginner', label: 'English' }, { value: 'numbers', label: 'Numbers' }, { value: 'classic', label: 'None' }]} value={tileMode} onChange={v => setDisplay('tileMode', v)} />
+    </Row>
   );
 }
 
@@ -162,9 +177,7 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
                 onChange={v => setTheme(v)}
               />
             </Row>
-            <Row label="Beginner tile labels" desc="Numbers on the suit tiles, and English names with pinyin (East, dōng) on the winds and dragons.">
-              <Toggle value={display.tileMode === 'beginner'} onChange={v => setDisplay('tileMode', v ? 'beginner' : 'classic')} />
-            </Row>
+            <TileLabels />
             <Row label="3D table" desc="Play on a real table with the wall, flying tiles and everyone's throws. Off: a flat list of who threw what.">
               <Toggle value={display.table3d} onChange={v => setDisplay('table3d', v)} />
             </Row>

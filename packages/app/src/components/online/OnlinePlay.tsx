@@ -9,7 +9,7 @@ import { OptionsSheet } from '../game/OptionsSheet';
 import { STAKE_PRESETS, formatCurrency as money } from '@mahjongkaki/engine';
 import { ALL_PROFILES } from '@mahjongkaki/ai';
 import { cleanSetup, type RoomSetup } from '@mahjongkaki/online';
-import { haptics } from '../../lib/haptics';
+import { haptics, sound } from '../../lib/haptics';
 import { getRules } from '../../lib/settings';
 import { consumeLinkedRoom, peekLinkedRoom, roomLink, savedRoom, saveRoom } from '../../lib/room-link';
 import { createRoom, finishMatch, friendlyError, joinRoom, leaveRoom, readyUp, setupRoom, startRoom } from '../../lib/online-client';
@@ -197,6 +197,8 @@ function Room({ code, seat, onLeft }: { code: string; seat: number; onLeft: () =
 
   useEffect(() => { if (s.lost) onLeft(); }, [s.lost]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSent(false); }, [view?.progress.handNo, view?.stage]);
+  const left = view?.waitingOn.includes(seat) ? s.secondsLeft : null;
+  useEffect(() => { if (left !== null && left > 0 && left <= 5) sound.tick(); }, [left]);
 
   const leave = () => {
     setConfirmLeave(false);

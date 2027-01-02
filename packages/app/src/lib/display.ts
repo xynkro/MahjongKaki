@@ -2,7 +2,8 @@
 // localStorage; consumed by TileFace so beginner labels apply everywhere at once.
 import { useSyncExternalStore } from 'react';
 
-export type TileMode = 'classic' | 'beginner';
+/** What is printed on tiles besides the Chinese: names and numbers, numbers only, or nothing. */
+export type TileMode = 'beginner' | 'numbers' | 'classic';
 export interface DisplayConfig {
   tileMode: TileMode;
   /** Tap underlined terms (Tai, Shooter…) to see a plain-English definition. */

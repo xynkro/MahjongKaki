@@ -6,14 +6,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CanvasTexture, CylinderGeometry, DirectionalLight, DynamicDrawUsage, HemisphereLight, InstancedBufferAttribute, InstancedMesh,
   Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry,
-  Quaternion, Euler, MirroredRepeatWrapping, SRGBColorSpace, TextureLoader, Vector3,
+  Quaternion, Euler, MirroredRepeatWrapping, SRGBColorSpace, TextureLoader, Vector2, Vector3, type ShaderMaterial,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { indexToTile } from '@mahjongkaki/engine';
 import { createStage, clamp01, easeOutCubic } from './stage';
-import { drawTileFace, FACE_H, FACE_W } from './tileArt';
+import { contact, tooSlow } from './look';
+import { feltShader, goldInlay, lampRoom, MIRRORED, particles, plainShader, surfaceMaps, tileShader } from './surfaces';
+import { drawTileFace } from './tileArt';
 import { AnimalArt, FlowerArt } from '../BonusArt';
-import { honourName, beginnerTag } from '../game/TileFace';
+import type { TileMode } from '../../lib/display';
 import { BONUS_FACES, CAM_DIST, FLIGHT_MS, LONG, THICK, TILT, type Marker, type Piece, type Pose } from '../game/table-layout';
 import feltUrl from '../../assets/felt.jpg';
 import medallionUrl from '../../assets/medallion.png';
@@ -26,13 +27,15 @@ export interface TableHandle {
   dispose(): void;
 }
 
+let cuts = 0; // what this phone has already had to give up, kept for the next table
+
 interface Live { slot: number; to: Piece; from: Pose; start: number; ms: number; arc: number; now: Pose }
 
 /** Throws if WebGL2 is unavailable: the board then shows the flat rows. */
-export async function createTable(host: HTMLElement, o: { beginner: boolean; lost: () => void }): Promise<TableHandle> {
-  const atlas = await faceAtlas(o.beginner);
+export async function createTable(host: HTMLElement, o: { labels: TileMode; lost: () => void }): Promise<TableHandle> {
+  const atlas = await faceAtlas(o.labels);
   const stage = createStage(host, {
-    fov: 20, direction: [0, 1, 0], target: [0, 0, 0], fit: [1, 1], envIntensity: 0.4, onLost: o.lost,
+    fov: 20, direction: [0, 1, 0], target: [0, 0, 0], fit: [1, 1], envIntensity: 0.55, room: lampRoom, onLost: o.lost,
     place: (camera, w, h) => {
       // One world unit is one CSS pixel at the middle of the table, whatever the screen.
       camera.fov = (2 * Math.atan(h / 2 / CAM_DIST) * 180) / Math.PI;
@@ -47,34 +50,40 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
   const { scene, render, renderer } = stage;
   renderer.shadowMap.enabled = true;
 
-  const key = new DirectionalLight(0xffecd0, 2.5);
-  key.position.set(-260, 620, -240);
+  const key = new DirectionalLight(0xfff4e6, 3.4);
+  key.position.set(-330, 560, -290);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
   const cam = key.shadow.camera;
   cam.left = cam.bottom = -560; cam.right = cam.top = 560; cam.near = 100; cam.far = 1500;
   key.shadow.radius = 5;
   key.shadow.normalBias = 0.6;
-  scene.add(key, new HemisphereLight(0xfff4e0, 0x1c3a2c, 1.15));
+  const sky = new HemisphereLight(0xfff4e0, 0x1c3a2c, 0.85);
+  key.layers.enable(MIRRORED);
+  sky.layers.enable(MIRRORED);
+  scene.add(key, sky);
+  const maps = surfaceMaps();
 
-  // Felt, far bigger than any screen, with the lamp's pool of light and the gold medallion on it.
+  // Felt, far bigger than any screen, with the gold medallion let into it.
   const loader = new TextureLoader();
   const feltMap = loader.load(feltUrl, render);
   feltMap.colorSpace = SRGBColorSpace;
   feltMap.wrapS = feltMap.wrapT = MirroredRepeatWrapping;
   feltMap.repeat.set(5, 5);
-  const felt = new Mesh(new PlaneGeometry(2400, 2400), new MeshStandardMaterial({ map: feltMap, color: 0xb9e6cf, roughness: 1 }));
+  const felt = new Mesh(new PlaneGeometry(2400, 2400), new MeshStandardMaterial({
+    map: feltMap, color: 0x9df0cc, roughness: 1, dithering: true,
+    normalMap: maps.feltNormal, normalScale: new Vector2(0.42, 0.42), roughnessMap: maps.feltOrm, aoMap: maps.feltOrm,
+  }));
+  feltShader(felt.material);
   felt.rotation.x = -Math.PI / 2;
   felt.receiveShadow = true;
   const medallionMap = loader.load(medallionUrl, render);
   medallionMap.colorSpace = SRGBColorSpace;
-  const medallion = new Mesh(new PlaneGeometry(250, 250), new MeshBasicMaterial({ map: medallionMap, transparent: true, opacity: 0.16, depthWrite: false }));
+  const medallion = goldInlay(250, medallionMap, maps.grainOrm);
   medallion.rotation.x = -Math.PI / 2;
   medallion.position.y = 0.3;
-  const lamp = new Mesh(new PlaneGeometry(2400, 2400), new MeshBasicMaterial({ map: vignette(), transparent: true, depthWrite: false }));
-  lamp.rotation.x = -Math.PI / 2;
-  lamp.position.y = 0.2;
-  scene.add(felt, lamp, medallion);
+  medallion.getReflectionCamera(stage.camera).layers.set(MIRRORED);
+  scene.add(felt, medallion);
 
   // A tile is an ivory slab on a jade back; the face is a print just above the ivory.
   const ivoryH = THICK * 0.64, backH = THICK - ivoryH;
@@ -85,40 +94,70 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
     m.instanceMatrix.setUsage(DynamicDrawUsage);
     m.castShadow = m.receiveShadow = true;
     m.frustumCulled = false;
+    m.layers.enable(MIRRORED);
     return m;
   };
-  const ivory = mesh(ivoryH, THICK / 2 - ivoryH / 2, new MeshPhysicalMaterial({ color: 0xfbf1dc, roughness: 0.34, clearcoat: 0.5, clearcoatRoughness: 0.25 }));
-  const jade = mesh(backH, -THICK / 2 + backH / 2, new MeshPhysicalMaterial({ color: 0x1f8a5b, roughness: 0.3, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
+  const ivory = mesh(ivoryH, THICK / 2 - ivoryH / 2, new MeshPhysicalMaterial({
+    color: 0xfefaf0, roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.22,
+    normalMap: maps.grainNormal, normalScale: new Vector2(0.12, 0.12), roughnessMap: maps.grainOrm,
+  }));
+  const seam = THICK / 2 - ivoryH;
+  tileShader(ivory.material as MeshPhysicalMaterial, { name: 'ivory', top: THICK / 2, seam, veins: 0.07, through: [1, 0.66, 0.36], reach: 3.2 });
+  const jade = mesh(backH, -THICK / 2 + backH / 2, new MeshPhysicalMaterial({
+    color: 0x147a4c, roughness: 0.36, clearcoat: 0.55, clearcoatRoughness: 0.2,
+    normalMap: maps.grainNormal, normalScale: new Vector2(0.2, 0.2), roughnessMap: maps.grainOrm,
+  }));
+  tileShader(jade.material as MeshPhysicalMaterial, { name: 'jade', top: seam, seam, veins: 0.5, through: [0.05, 0.5, 0.24], reach: 4.5 });
 
   const faceGeo = new PlaneGeometry(0.9, LONG * 0.91);
   faceGeo.rotateX(-Math.PI / 2);
   faceGeo.translate(0, THICK / 2 + 0.004, 0);
   const cell = new InstancedBufferAttribute(new Float32Array(MAX * 2), 2);
   faceGeo.setAttribute('cell', cell);
-  const faceMat = new MeshStandardMaterial({ map: atlas, transparent: true, roughness: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const faceMat = new MeshStandardMaterial({ map: atlas, transparent: true, roughness: 1, envMapIntensity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   faceMat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 cell;')
       .replace('#include <uv_vertex>', `#include <uv_vertex>\nvMapUv = (vMapUv + cell) / vec2(${COLS}.0, ${ROWS}.0);`);
   };
+  faceMat.envMap = scene.environment; // named, or the room's light is added whatever envMapIntensity says
   const faces = new InstancedMesh(faceGeo, faceMat, MAX);
   faces.instanceMatrix.setUsage(DynamicDrawUsage);
   faces.receiveShadow = true;
   faces.frustumCulled = false;
 
-  const matGeo = new PlaneGeometry(1.34, LONG * 1.27);
+  const matGeo = new PlaneGeometry(1.48, LONG * 1.36);
   matGeo.rotateX(-Math.PI / 2);
   const glow = new InstancedMesh(matGeo, new MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false }), 24);
   glow.frustumCulled = false;
-  scene.add(ivory, jade, glow, faces);
+
+  // Where each tile meets the felt, the felt goes dark: fainter and wider as the tile lifts off.
+  const padGeo = new PlaneGeometry(1, 1);
+  padGeo.rotateX(-Math.PI / 2);
+  const shade = new InstancedBufferAttribute(new Float32Array(MAX), 1);
+  padGeo.setAttribute('shade', shade);
+  const padMat = new MeshBasicMaterial({ map: padTexture(), transparent: true, depthWrite: false });
+  padMat.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float shade;\nvarying float vShade;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvShade = shade;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vShade;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= vShade;');
+  };
+  const pads = new InstancedMesh(padGeo, padMat, MAX);
+  pads.instanceMatrix.setUsage(DynamicDrawUsage);
+  pads.frustumCulled = false;
+  const dust = particles(renderer.getPixelRatio());
+  // Flat see-through layers, bottom to top.
+  [medallion, pads, glow, faces, dust.points].forEach((m, i) => { m.renderOrder = i + 1; });
+  scene.add(ivory, jade, pads, glow, faces, dust.points);
 
   // The round's wind, a red lacquer block, and the banker's disc. Each is a body with a print on top.
   const marker = (body: RoundedBoxGeometry | CylinderGeometry, h: number, color: number) => {
     const m = new Mesh(body, new MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 }));
     m.castShadow = true;
+    plainShader(m.material as MeshPhysicalMaterial);
     const top = new Mesh(new PlaneGeometry(0.94, 0.94), new MeshBasicMaterial({ transparent: true, depthWrite: false }));
     top.rotation.x = -Math.PI / 2;
     top.position.y = h / 2 + 0.01;
+    top.renderOrder = 6;
     m.add(top);
     m.visible = false;
     scene.add(m);
@@ -132,7 +171,7 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
   const free = Array.from({ length: MAX }, (_, i) => MAX - 1 - i);
   const m4 = new Matrix4(), q = new Quaternion(), e = new Euler(0, 0, 0, 'YXZ'), p = new Vector3(), sc = new Vector3();
   const NONE = new Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < MAX; i++) for (const m of [ivory, jade, faces]) m.setMatrixAt(i, NONE);
+  for (let i = 0; i < MAX; i++) for (const m of [ivory, jade, faces, pads]) m.setMatrixAt(i, NONE);
   let raf = 0, backstop = 0, disposed = false;
 
   const write = (l: Live) => {
@@ -141,6 +180,10 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
     ivory.setMatrixAt(l.slot, m4);
     jade.setMatrixAt(l.slot, m4);
     faces.setMatrixAt(l.slot, l.to.face === undefined ? NONE : m4);
+    const c = contact(n);
+    shade.setX(l.slot, l.to.upper ? 0 : c.shade);
+    m4.compose(p.set(n.x, 0.5, n.z), q.setFromEuler(e.set(0, n.ry, 0)), sc.set(c.w * 1.42, 1, c.d * 1.34));
+    pads.setMatrixAt(l.slot, m4);
   };
 
   const frame = (t: number): boolean => {
@@ -151,7 +194,11 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
       const a = easeOutCubic(k), { from: f, to } = l;
       const mix = (x: number, y: number) => x + (y - x) * a;
       l.now = { x: mix(f.x, to.x), y: mix(f.y, to.y) + l.arc * 4 * k * (1 - k), z: mix(f.z, to.z), rx: mix(f.rx, to.rx), ry: mix(f.ry, to.ry), s: mix(f.s, to.s) };
-      if (k >= 1) l.ms = 0; else moving = true;
+      if (k >= 1) {
+        l.ms = 0;
+        // Only a tile that flew in: one that just settles or shuffles along raises nothing.
+        if (l.arc && (to.spark || to.key[0] === 'd')) dust.burst(to, to.s, to.s * LONG, Boolean(to.spark), t);
+      } else moving = true;
       write(l);
     }
     let g = 0;
@@ -162,16 +209,48 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
       glow.setMatrixAt(g++, m4);
     }
     glow.count = g;
-    for (const m of [ivory, jade, faces, glow]) m.instanceMatrix.needsUpdate = true;
+    for (const m of [ivory, jade, faces, glow, pads]) m.instanceMatrix.needsUpdate = true;
+    shade.needsUpdate = true;
+    const flying = dust.busy(t);
+    dust.points.visible = flying;
     render();
-    return moving;
+    return moving || flying;
   };
+
+  // A phone that can't keep up gives things up one at a time, sharpness last.
+  const cut = () => {
+    if (cuts > 0) {
+      const { mirror, tDiffuse } = (medallion.material as ShaderMaterial).uniforms;
+      mirror.value = 0;
+      tDiffuse.value = maps.grainOrm; // anything valid: it counts for nothing now
+      medallion.onBeforeRender = () => {};
+      medallion.getRenderTarget().dispose();
+    }
+    if (cuts > 1 && key.shadow.mapSize.x > 1024) { key.shadow.mapSize.set(1024, 1024); key.shadow.radius = 2.5; key.shadow.map?.dispose(); key.shadow.map = null; }
+    if (cuts > 2 && renderer.getPixelRatio() > 1.5) { stage.sharpness(1.5); dust.ratio(1.5); }
+  };
+  cut();
+  let times: number[] = [], last = 0, slow = 0;
 
   const run = () => {
     cancelAnimationFrame(raf);
     clearTimeout(backstop);
     if (disposed) return;
-    const tick = () => { if (!disposed && frame(performance.now())) raf = requestAnimationFrame(tick); };
+    last = 0;
+    const tick = () => {
+      if (disposed) return;
+      const t = performance.now();
+      // One throw is over too soon to judge by, so the times carry on from one to the next.
+      if (last && t - last > 400) times = []; // the page was asleep: judge afresh
+      else if (last) times.push(t - last);
+      last = t;
+      if (times.length >= 20) {
+        slow = tooSlow(times) ? slow + 1 : 0;
+        if (cuts < 3 && slow > 1) { cuts++; slow = 0; cut(); } // slow twice running
+        times = [];
+      }
+      if (frame(t)) raf = requestAnimationFrame(tick);
+    };
     tick();
     // A hidden or throttled page may never get its frames: make sure tiles still end up in place.
     backstop = window.setTimeout(() => { if (!disposed) frame(performance.now()); }, 900);
@@ -196,7 +275,7 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
       const seen = new Set(pieces.map(x => x.key));
       for (const [k, l] of live) {
         if (seen.has(k)) continue;
-        for (const m of [ivory, jade, faces]) m.setMatrixAt(l.slot, NONE);
+        for (const m of [ivory, jade, faces, pads]) m.setMatrixAt(l.slot, NONE);
         free.push(l.slot);
         live.delete(k);
       }
@@ -230,6 +309,8 @@ export async function createTable(host: HTMLElement, o: { beginner: boolean; los
       disposed = true;
       cancelAnimationFrame(raf);
       clearTimeout(backstop);
+      // What the stage's own sweep of geometries and materials doesn't reach.
+      for (const x of [ivory, jade, faces, glow, pads, medallion, medallionMap, key.shadow]) x.dispose();
       stage.dispose();
     },
   };
@@ -254,12 +335,11 @@ function printed(text: string, color: string): CanvasTexture {
 }
 
 /** Every tile face on one sheet, so all the faces draw in a single call. */
-async function faceAtlas(beginner: boolean): Promise<CanvasTexture> {
+async function faceAtlas(labels: TileMode): Promise<CanvasTexture> {
   const c = document.createElement('canvas');
   c.width = COLS * CELL_W;
   c.height = ROWS * CELL_H;
   const g = c.getContext('2d')!;
-  const family = getComputedStyle(document.body).fontFamily;
   await Promise.all([...Array(34).keys(), ...BONUS_FACES.map((_, i) => 34 + i)].map(async i => {
     const x = (i % COLS) * CELL_W, y = Math.floor(i / COLS) * CELL_H;
     if (i >= 34) {
@@ -269,30 +349,7 @@ async function faceAtlas(beginner: boolean): Promise<CanvasTexture> {
       g.drawImage(await svgImage(renderToStaticMarkup(el)), x + 6, y + 2, CELL_W - 12, CELL_H - 4);
       return;
     }
-    const face = await drawTileFace(i);
-    const t = indexToTile(i);
-    const honour = beginner ? honourName(t) : null;
-    const label = (text: string, color: string, size: number, lx: number, ly: number, align: CanvasTextAlign) => {
-      g.font = `800 ${size}px ${family}`;
-      g.textAlign = align;
-      g.textBaseline = 'middle';
-      g.fillStyle = color;
-      g.fillText(text, lx, ly);
-    };
-    if (honour) {
-      const k = 0.78; // make room for the English name on top
-      g.drawImage(face, x + (CELL_W * (1 - k)) / 2, y + CELL_H * (1 - k), CELL_W * k, CELL_H * k);
-      label(honour.en, honour.color, 82, x + CELL_W / 2, y + 48, 'center');
-      return;
-    }
-    g.drawImage(face, 0, 0, FACE_W, FACE_H, x, y, CELL_W, CELL_H);
-    if (!beginner || t.kind !== 'suit') return;
-    // The same corner number TileFace shows, large enough to read on a small tile.
-    const tag = beginnerTag(t), low = t.suit === 'character';
-    const bx = low ? x + CELL_W - 92 : x, by = low ? y + CELL_H - 112 : y;
-    g.fillStyle = '#fbf1dc';
-    g.fillRect(bx, by, 92, 112);
-    label(tag.label, tag.color, 118, bx + 46, by + 60, 'center');
+    g.drawImage(await drawTileFace(i, labels), x, y, CELL_W, CELL_H);
   }));
   const tex = new CanvasTexture(c);
   tex.colorSpace = SRGBColorSpace;
@@ -311,17 +368,20 @@ async function svgImage(svg: string): Promise<HTMLImageElement> {
   return img;
 }
 
-function radial(stops: [number, string][]): CanvasTexture {
+/** A soft dark patch, darkest under the tile and gone by the edge. */
+function padTexture(): CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = 96;
   const g = c.getContext('2d')!;
-  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-  for (const [at, color] of stops) grad.addColorStop(at, color);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 256, 256);
+  // Drawn off the canvas so only its blurred shadow shows: Safari has no canvas blur filter.
+  g.shadowColor = 'rgba(0, 12, 7, 0.85)';
+  g.shadowBlur = 15;
+  g.shadowOffsetX = 200;
+  g.beginPath();
+  g.roundRect(-200 + 17, 17, 62, 62, 8);
+  g.fill();
   return new CanvasTexture(c);
 }
-const vignette = () => radial([[0, 'rgba(255,236,190,0.10)'], [0.14, 'rgba(255,236,190,0.03)'], [0.3, 'rgba(0,20,12,0.28)'], [0.5, 'rgba(0,14,8,0.62)'], [1, 'rgba(0,10,6,0.8)']]);
 
 /** A rounded gold mat with a soft edge. */
 function glowTexture(): CanvasTexture {

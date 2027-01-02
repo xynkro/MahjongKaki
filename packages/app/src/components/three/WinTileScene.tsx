@@ -1,3 +1,4 @@
+import { useDisplay } from '../../lib/display';
 import { useEffect, useRef, useState } from 'react';
 import { indexToTile } from '@mahjongkaki/engine';
 import { TileFace } from '../game/TileFace';
@@ -19,6 +20,7 @@ const GIVE_UP_MS = 4000;
  */
 export function WinTileScene({ tile }: { tile: number }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const { tileMode } = useDisplay();
   const [mode, setMode] = useState<Mode>(() => (prefersReducedMotion() ? 'fallback' : 'loading'));
 
   useEffect(() => {
@@ -39,7 +41,7 @@ export function WinTileScene({ tile }: { tile: number }) {
       .then(m => {
         const host = hostRef.current;
         if (cancelled || !host) return;
-        dispose = m.mountWinTile(host, tile, {
+        dispose = m.mountWinTile(host, tile, tileMode, {
           ready: () => { if (!cancelled) { isReady = true; setMode('ready'); } },
           fail: () => { if (!cancelled) setMode('fallback'); },
         });
@@ -52,7 +54,7 @@ export function WinTileScene({ tile }: { tile: number }) {
       clearTimeout(giveUp);
       dispose?.();
     };
-  }, [tile]);
+  }, [tile, tileMode]);
 
   return (
     <div className="wintile-scene mb-3" data-3d={mode} role="img" aria-label={`Winning tile: ${tileLabelLong(indexToTile(tile))}`}>

@@ -6,7 +6,7 @@ import { useDisplay, setDisplay } from '../../lib/display';
 import { useRules, setRule } from '../../lib/settings';
 import { NumbersCard } from './NumbersCard';
 import { SoundOptions } from '../SoundOptions';
-import { Row, Toggle } from '../SettingsSheet';
+import { Row, TileLabels, Toggle } from '../SettingsSheet';
 import { HouseRules, RulesSummary } from './HouseRules';
 
 interface Props {
@@ -45,9 +45,7 @@ export function GameOptions({ inGame, matchRules, online, fast, onFast }: Props)
         <Row label="Show the deal" desc="The wall being built, the dice, and who takes tiles first.">
           <Toggle value={d.showDeal} onChange={v => setDisplay('showDeal', v)} />
         </Row>
-        <Row label="Beginner tile labels" desc="Numbers on suit tiles, English names on winds and dragons.">
-          <Toggle value={d.tileMode === 'beginner'} onChange={v => setDisplay('tileMode', v ? 'beginner' : 'classic')} />
-        </Row>
+        <TileLabels />
         {!inGame && (
           <Row label="Play money" desc="Everyone starts with the same pretend money and it moves as you play. Off: points.">
             <Toggle value={d.money} onChange={v => setDisplay('money', v)} />

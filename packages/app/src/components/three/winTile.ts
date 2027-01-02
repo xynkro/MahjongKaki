@@ -4,10 +4,12 @@
 // Lazy chunk only.
 import {
   CanvasTexture, DirectionalLight, DoubleSide, Group, HemisphereLight, Mesh, MeshBasicMaterial,
-  MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
+  MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector2,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp01, createStage, easeOutQuart, runAnimation, shadowTexture } from './stage';
+import type { TileMode } from '../../lib/display';
+import { lampRoom, plainShader, surfaceMaps } from './surfaces';
 import { drawTileFace, FACE_H, FACE_W } from './tileArt';
 
 // Tile body, in world units (1 = tile width).
@@ -26,7 +28,7 @@ interface Hooks {
 }
 
 /** Returns a dispose function. Never throws: failures go through hooks.fail(). */
-export function mountWinTile(container: HTMLElement, tileIndex: number, hooks: Hooks): () => void {
+export function mountWinTile(container: HTMLElement, tileIndex: number, labels: TileMode, hooks: Hooks): () => void {
   let disposed = false;
   let cancelAnim: (() => void) | null = null;
 
@@ -37,7 +39,8 @@ export function mountWinTile(container: HTMLElement, tileIndex: number, hooks: H
       direction: [0, 0.38, 1],
       target: [0, -0.04, 0],
       fit: [1.5, 1.7],
-      envIntensity: 0.3,
+      envIntensity: 0.5,
+      room: lampRoom,
       onLost: () => { dispose(); hooks.fail(); },
     });
   } catch {
@@ -52,21 +55,26 @@ export function mountWinTile(container: HTMLElement, tileIndex: number, hooks: H
     stage.dispose();
   }
 
-  drawTileFace(tileIndex).then(faceCanvas => {
+  drawTileFace(tileIndex, labels).then(faceCanvas => {
     if (disposed) return;
     const { scene, render } = stage;
 
     // Warm gold key from upper left, soft jade-tinted bounce from below, thin rim.
-    const key = new DirectionalLight(0xffe2b0, 2.0);
+    const key = new DirectionalLight(0xfff1dc, 3.1);
     key.position.set(-2.2, 3.2, 4);
     const rim = new DirectionalLight(0xc9a24b, 1.4);
     rim.position.set(3, 1, -3);
     scene.add(key, rim, new HemisphereLight(0xfff1d6, 0x2b4a3a, 0.8));
 
+    const { grainNormal: normalMap, grainOrm: roughnessMap } = surfaceMaps();
     const ivory = new MeshPhysicalMaterial({
-      color: 0xfbf4e4, roughness: 0.34, clearcoat: 0.45, clearcoatRoughness: 0.3,
+      color: 0xfbf4e4, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.3, normalMap, normalScale: new Vector2(0.12, 0.12), roughnessMap,
     });
-    const jade = new MeshStandardMaterial({ color: 0x234231, roughness: 0.45, metalness: 0.05 });
+    const jade = new MeshPhysicalMaterial({
+      color: 0x147a4c, roughness: 0.38, clearcoat: 0.55, clearcoatRoughness: 0.2, normalMap, normalScale: new Vector2(0.2, 0.2), roughnessMap,
+    });
+    plainShader(ivory);
+    plainShader(jade);
 
     const tile = new Group();
     tile.rotation.order = 'YXZ';

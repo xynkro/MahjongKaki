@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { dropTarget, type Slot } from '../../lib/arrange';
+import { indexToTile } from '@mahjongkaki/engine';
+import { tileLabelLong } from '../../lib/tile-labels';
 import { TileFace } from './TileFace';
 
 interface TileRowProps {
@@ -121,6 +123,7 @@ export function TileRow({
           <button
             key={`${tile}:${copy}`}
             type="button"
+            aria-label={tileLabelLong(indexToTile(tile))}
             {...handlers}
             style={{
               backgroundImage: 'linear-gradient(to bottom, #FBF4E4 0%, #F1E7D2 55%, #E4D2AC 100%)',

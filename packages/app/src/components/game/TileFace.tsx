@@ -49,11 +49,12 @@ export function TileFace({ index, size = 'md', tag: tagOverride }: FaceProps) {
   else if (t.dragon === 'green') face = <HonorFace char="發" color="#1d6b46" size={size} />;
   else face = <WhiteDragonFace />;
 
-  if (tileMode !== 'beginner' && tagOverride !== true) return <>{face}</>;
+  if (tileMode === 'classic' && tagOverride !== true) return <>{face}</>;
 
   // Beginner mode, winds and dragons: the English name on top and the pinyin underneath,
   // so a new player can both read the tile and say it. Small tiles only fit the English.
   const honour = honourName(t);
+  if (honour && tileMode === 'numbers' && tagOverride !== true) return <>{face}</>;
   if (honour) {
     return (
       <div className="relative w-full h-full flex flex-col items-center justify-between leading-none" style={{ color: honour.color }}>

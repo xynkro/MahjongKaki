@@ -38,9 +38,9 @@ export function LearnSheet({ open, onClose }: { open: boolean; onClose: () => vo
           <CinematicHero caption="How to play Singapore Mahjong" />
 
           <p className="text-sm text-slate-400">
-            New to mahjong? Here's everything you need in plain English. Tip: turn on
-            <strong className="text-slate-200"> Beginner tile labels</strong> in Settings (⚙) to put
-            numbers and letters on every tile.
+            New to mahjong? Here's everything you need in plain English. Tip: under
+            <strong className="text-slate-200"> Words on the tiles</strong> in Settings (⚙), choose English to
+            put names and numbers on the tiles.
           </p>
 
           <HowToReel />

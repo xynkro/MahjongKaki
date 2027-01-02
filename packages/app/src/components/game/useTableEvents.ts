@@ -34,6 +34,7 @@ export function useTableEvents(shown: GameState, o: Options) {
   const [pays, setPays] = useState<{ id: number; units: number[]; moves: { from: number; to: number }[] } | null>(null);
   const [myBonus, setMyBonus] = useState<{ id: number; tiles: BonusTile[] } | null>(null);
 
+  const sideOf = (seat: number) => ((seat - hs + 4) % 4) as 0 | 1 | 2 | 3;
   const after = (ms: number, fn: () => void) => { window.setTimeout(fn, ms); };
 
   useEffect(() => {
@@ -51,13 +52,12 @@ export function useTableEvents(shown: GameState, o: Options) {
     let flowers = false;
     for (const e of events) {
       if (e.type === 'throw') {
-        const side = (e.seat - hs + 4) % 4;
-        if (!o.quiet) sound.throw(side === 1 ? 0.5 : side === 3 ? -0.5 : 0, o.flight);
+        if (!o.quiet) sound.throw(sideOf(e.seat), o.flight);
       } else if (e.type === 'call') {
         if (o.quiet && e.seat !== hs) continue;
         const id = nextId.current++;
-        sound.call(e.call, kakiAt(e.seat, hs).voice);
-        if (e.call !== 'hu' && e.call !== 'zimo') sound.meld();
+        sound.call(e.call, kakiAt(e.seat, hs).voice, sideOf(e.seat));
+        if (e.call !== 'hu' && e.call !== 'zimo') sound.meld(sideOf(e.seat));
         setShout({ id, seat: e.seat, call: e.call });
         setMoods(m => ({ ...m, [e.seat]: 'shout' }));
         after(1300, () => {
