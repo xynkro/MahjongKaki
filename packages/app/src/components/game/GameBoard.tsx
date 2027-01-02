@@ -578,7 +578,8 @@ export function GameBoard({
       className={className}
     />
   );
-  const roundInfo = <>{WIND_CHARS[state.prevailingWind]} {WIND_EN[state.prevailingWind]} round · {state.wall.length + (awaiting && !fromBack ? 1 : 0)} left</>;
+  const roundName = `${WIND_CHARS[state.prevailingWind]} ${WIND_EN[state.prevailingWind]} round`;
+  const roundLeft = `${state.wall.length + (awaiting && !fromBack ? 1 : 0)} left`;
 
   const overlays = (
     <>
@@ -617,9 +618,10 @@ export function GameBoard({
           <div className="flex items-center gap-1.5">{plate(acrossSeat)}{plate(rightSeat)}</div>
         </div>
         {in3d && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-[114px] z-10 flex items-end justify-between safe-x">
+          // Both at the left: your own sets and flowers can reach the right-hand end of this row.
+          <div className="pointer-events-none absolute left-0 bottom-[114px] z-10 flex flex-col items-start gap-1 safe-x">
+            <span className="rounded-lg bg-black/55 px-2 py-0.5 text-[11px] font-semibold leading-tight text-amber-100">{roundName}<br />{roundLeft}</span>
             {plate(hs, 'seat-plate-slim pointer-events-auto')}
-            <span className="rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-amber-100">{roundInfo}</span>
           </div>
         )}
         <div className="absolute inset-x-0 bottom-[75px] z-30 safe-x">{stripRow}</div>
@@ -636,7 +638,7 @@ export function GameBoard({
     <div className="relative flex flex-col h-full" style={{ ...wood, paddingTop: 'env(safe-area-inset-top)' }}>
       <div className="flex items-center justify-between gap-2 px-2 pt-1.5">
         <div className="flex gap-1.5">{controls}</div>
-        <span className="text-[12px] font-semibold text-amber-100/85">{roundInfo}</span>
+        <span className="text-[12px] font-semibold text-amber-100/85">{roundName} · {roundLeft}</span>
       </div>
       <div className="grid grid-cols-4 gap-1 px-1 py-1.5">{[leftSeat, acrossSeat, rightSeat, hs].map(s => plate(s, 'seat-plate-tall'))}</div>
       <div className="relative flex-1 min-h-0">{table}</div>
